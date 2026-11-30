@@ -572,41 +572,65 @@ function vTipy() {
       <div class="btns" style="grid-template-columns:1fr"><button class="btn" id="tPhotos">⬇️ Stiahnuť fotky do telefónu</button></div></div>`;
 }
 
-/* fotky z Wikipédie (posiela sa iba názov článku) */
-async function wikiThumb(w) {
-  const c = LS.get('img2.' + w, null);
-  if (c && (c.u || Date.now() - c.t < 3 * 864e5)) return c.u;      // prázdny výsledok skúsiť znova po 3 dňoch
-  if (!navigator.onLine) return c ? c.u : '';
-  const [lang, ...rest] = w.split(':'); const title = rest.join(':');
-  let u = '', ok = false;
-  try {
-    const r = await fetch(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`);
-    if (r.ok) { const j = await r.json(); u = (j.thumbnail && j.thumbnail.source) || ''; if (u && j.originalimage && j.originalimage.width >= 640) u = u.replace(/\/\d+px-/, '/640px-'); }
-    ok = r.ok || r.status === 404;
-    if (!u) {   // náhradné hľadanie podľa názvu
-      const q = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=1&gsrsearch=${encodeURIComponent(title.replace(/_/g, ' '))}&prop=pageimages&piprop=thumbnail&pithumbsize=640`;
-      const j = await (await fetch(q)).json(); const p = j.query && Object.values(j.query.pages || {})[0];
-      u = (p && p.thumbnail && p.thumbnail.source) || ''; ok = true;
-    }
-  } catch (e) { ok = false; }
-  if (ok) LS.set('img2.' + w, { u, t: Date.now() });
-  return u;
+/* fotky z Wikipédie (posiela sa iba názov článku / miesta)
+   Hromadne: 1 požiadavka na ~40 článkov (Wikipédia neblokuje), chýbajúce sa dohľadajú vyhľadávaním po jednom. */
+const WIKI_API = l => `https://${l}.wikipedia.org/w/api.php?format=json&origin=*&formatversion=2`;
+function thumbOf(w) { const c = LS.get('img3.' + w, null); return c ? c.u : null; }
+function thumbFresh(w) { const c = LS.get('img3.' + w, null); return c && (c.u || Date.now() - c.t < 2 * 864e5); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function wikiSearch(lang, q) {
+  const j = await (await fetch(`${WIKI_API(lang)}&action=query&generator=search&gsrlimit=1&gsrsearch=${encodeURIComponent(q)}&prop=pageimages&piprop=thumbnail&pithumbsize=640`)).json();
+  const p = j.query && j.query.pages && j.query.pages[0]; return (p && p.thumbnail && p.thumbnail.source) || '';
 }
-function fillPhotos() {
-  document.querySelectorAll('[data-wiki]').forEach(async el => {
-    if (el.querySelector('img')) return;
-    const u = await wikiThumb(el.dataset.wiki); if (!u) return;
-    const icon = el.innerHTML; const img = document.createElement('img');
-    img.alt = ''; img.decoding = 'async'; img.loading = 'lazy';
-    img.onerror = () => { el.innerHTML = icon; };
-    el.innerHTML = ''; el.appendChild(img); img.src = u;     // obrázok je hneď v stránke, takže sa načíta aj „lazy“
-  });
+async function loadThumbs(items) {          // items: [{w, q}]
+  if (!navigator.onLine) return;
+  const todo = items.filter((x, i, a) => x.w && !thumbFresh(x.w) && a.findIndex(y => y.w === x.w) === i);
+  if (!todo.length) return;
+  const byLang = {}; todo.forEach(x => (byLang[x.w.split(':')[0]] = byLang[x.w.split(':')[0]] || []).push(x));
+  const found = {};
+  for (const [lang, xs] of Object.entries(byLang)) {
+    for (let i = 0; i < xs.length; i += 40) {
+      const part = xs.slice(i, i + 40); const titles = part.map(x => x.w.split(':').slice(1).join(':').replace(/_/g, ' '));
+      try {
+        const j = await (await fetch(`${WIKI_API(lang)}&action=query&redirects=1&prop=pageimages&piprop=thumbnail&pithumbsize=640&titles=${encodeURIComponent(titles.join('|'))}`)).json();
+        const map = {}; (j.query.normalized || []).concat(j.query.redirects || []).forEach(n => { map[n.from] = n.to; });
+        const thumbs = {}; (j.query.pages || []).forEach(p => { if (p.thumbnail) thumbs[p.title] = p.thumbnail.source; });
+        part.forEach((x, k) => { let t = titles[k]; for (let n = 0; n < 3 && map[t]; n++) t = map[t]; if (thumbs[t]) found[x.w] = thumbs[t]; });
+      } catch (e) {}
+    }
+  }
+  for (const x of todo) {
+    let u = found[x.w] || '';
+    if (!u && x.q) {   // náhradné hľadanie podľa názvu tipu a miesta
+      try { u = await wikiSearch(x.w.split(':')[0], x.q); if (!u) u = await wikiSearch('en', x.q); } catch (e) { continue; }
+      await sleep(120);
+    }
+    LS.set('img3.' + x.w, { u, t: Date.now() });
+  }
+}
+function tipThumbItems() { return (D().Tipy || []).filter(t => t.foto).map(t => ({ w: t.foto, q: `${t.tip} ${String(t.miesto).replace(/\s*\(.*\)/, '')}`.replace(/[–—]/g, ' ') })); }
+function setImg(el, u) {
+  if (!u || el.querySelector('img')) return;
+  const icon = el.innerHTML; const img = document.createElement('img');
+  img.alt = ''; img.decoding = 'async'; img.loading = 'lazy'; img.onerror = () => { el.innerHTML = icon; };
+  el.innerHTML = ''; el.appendChild(img); img.src = u;      // obrázok je hneď v stránke, „lazy“ sa tak naozaj načíta
+}
+async function fillPhotos() {
+  const els = [...document.querySelectorAll('[data-wiki]')]; if (!els.length) return;
+  els.forEach(el => setImg(el, thumbOf(el.dataset.wiki)));
+  if (!S.thumbJob) S.thumbJob = loadThumbs(tipThumbItems()).finally(() => { S.thumbJob = null; });
+  await S.thumbJob;
+  document.querySelectorAll('[data-wiki]').forEach(el => setImg(el, thumbOf(el.dataset.wiki)));
 }
 async function cachePhotos() {
-  const ws = [...new Set((D().Tipy || []).map(t => t.foto).filter(Boolean))]; let n = 0;
+  if (!navigator.onLine) return toast('Fotky sa dajú stiahnuť iba s pripojením');
+  toast('Hľadám fotky…');
+  await loadThumbs(tipThumbItems());
+  const urls = [...new Set(tipThumbItems().map(x => thumbOf(x.w)).filter(Boolean))]; let n = 0;
   toast('Sťahujem fotky…');
-  for (const w of ws) { const u = await wikiThumb(w); if (u) { try { await fetch(u, { mode: 'no-cors' }); n++; } catch (e) {} } }
-  toast(`Uložených ${n} z ${ws.length} fotiek`); render();
+  for (const u of urls) { try { await fetch(u, { mode: 'no-cors' }); n++; } catch (e) {} }
+  const miss = new Set(tipThumbItems().filter(x => !thumbOf(x.w)).map(x => x.w)).size;
+  toast(`Uložených ${n} fotiek${miss ? ` · bez fotky ${miss}` : ''}`); render();
 }
 
 /* načítanie odporúčaných tipov do tabuľky */
