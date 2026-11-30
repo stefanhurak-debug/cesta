@@ -257,14 +257,35 @@ function num(v) {
   if (t.includes(',') && t.includes('.')) t = t.replace(/,/g, ''); else t = t.replace(',', '.');
   const n = parseFloat(t); return isFinite(n) ? n : null;
 }
+const SANE = { USD: [0.5, 3], BRL: [2, 20], ARS: [100, 100000], UYU: [10, 200] };   // ochrana pred zle prečítaným číslom
+const sane = (c, r) => !SANE[c] || (r >= SANE[c][0] && r <= SANE[c][1]);
 function sheetRates() {
   const out = {};
-  (D().Kurzy || []).forEach(k => { const r = num(k.kurz); if (k.mena && r) out[k.mena] = { rate: r, src: k.zdroj || 'NBS', date: String(k.datum || '').replace(/^#/, '') }; });
+  (D().Kurzy || []).forEach(k => { const r = num(k.kurz); if (k.mena && r && sane(k.mena, r)) out[k.mena] = { rate: r, src: k.zdroj || 'NBS', date: String(k.datum || '').replace(/^#/, '') }; });
+  return out;
+}
+async function nbsMonthly() {   // mesačný kurzový lístok NBS priamo z nbs.sk
+  const x = new DOMParser().parseFromString(await (await fetch(NBS_MON)).text(), 'application/xml');
+  const from = (x.getElementsByTagName('validFrom')[0] || {}).textContent || ''; const out = {};
+  [...x.getElementsByTagName('rate')].forEach(r => {
+    const code = (r.getElementsByTagName('ccyCode')[0] || {}).textContent, v = num((r.getElementsByTagName('value')[0] || {}).textContent);
+    if (code && v && sane(code.trim(), v)) out[code.trim()] = { rate: v, src: 'NBS mesačný', date: from.trim() };
+  });
   return out;
 }
 async function rates() {
   let c = LS.get('rates2', { t: 0, r: { EUR: 1 }, m: {} });
   Object.entries(sheetRates()).forEach(([k, v]) => { c.r[k] = v.rate; c.m[k] = { src: v.src, date: v.date }; });
+  // ARS, UYU: 1) hárok Kurzy, 2) priamo nbs.sk, 3) náhradne trhový kurz – nech kalkulačka vždy počíta
+  const need = ['ARS', 'UYU'].filter(k => !(c.m[k] && /NBS/.test(c.m[k].src) && Date.now() - (c.mt || 0) < 12 * 3600e3) && !sheetRates()[k]);
+  if (navigator.onLine && need.length) {
+    try { const n = await nbsMonthly(); need.forEach(k => { if (n[k]) { c.r[k] = n[k].rate; c.m[k] = { src: n[k].src, date: n[k].date }; } }); c.mt = Date.now(); } catch (e) {}
+    const still = need.filter(k => !(c.m[k] && /NBS/.test(c.m[k].src)));
+    if (still.length) {
+      try { const j = await (await fetch('https://open.er-api.com/v6/latest/EUR')).json();
+        still.forEach(k => { if (j.rates && j.rates[k] && sane(k, j.rates[k])) { c.r[k] = j.rates[k]; c.m[k] = { src: 'trhový (náhradný)', date: new Date().toISOString().slice(0, 10) }; } }); } catch (e) {}
+    }
+  }
   if (navigator.onLine && Date.now() - c.t > 3 * 3600e3) {
     try {
       let j; try { j = await (await fetch('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=USD,BRL')).json(); }
@@ -687,7 +708,7 @@ function vMeny() {
     <select id="mZ">${CUR.map(x => `<option ${x === LS.get('mZ', 'BRL') ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
     <table id="mOut" style="margin-top:12px"></table></div>
   <div class="card" style="margin-top:12px"><h3>Použité kurzy (1 € =)</h3><table id="mKurzy"></table>
-    <p class="muted j" style="margin-top:10px">USD a&nbsp;BRL: denný referenčný kurz ECB, ktorý zverejňuje aj NBS. ARS a&nbsp;UYU: mesačný kurz NBS (ECB ich nevyhlasuje). Ide o&nbsp;oficiálne referenčné kurzy – banka alebo zmenáreň pri výmene pripočíta svoju maržu.</p></div>`;
+    <p class="muted j" style="margin-top:10px">USD a&nbsp;BRL: denný referenčný kurz ECB, ktorý zverejňuje aj NBS. ARS a&nbsp;UYU: mesačný kurz NBS (ECB ich nevyhlasuje); ak nie je dostupný, appka dočasne použije trhový kurz a&nbsp;označí ho. Ide o&nbsp;oficiálne referenčné kurzy – banka alebo zmenáreň pri výmene pripočíta svoju maržu.</p></div>`;
 }
 async function calcMeny() {
   const out = $('#mOut'); if (!out) return; const R = await rates();

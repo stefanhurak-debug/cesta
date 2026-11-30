@@ -1,5 +1,5 @@
 // Offline cache appky (iba súbory appky, nie údaje z tabuľky – tie sú v localStorage)
-const C = 'cesta-v9', IMG = 'cesta-img';
+const C = 'cesta-v10', IMG = 'cesta-img';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png', 'icons/icon.svg', 'tipy.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== C && x !== IMG && x !== 'cesta-docs').map(x => caches.delete(x))))); self.clients.claim(); });
