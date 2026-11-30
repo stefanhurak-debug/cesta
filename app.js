@@ -574,27 +574,39 @@ function vTipy() {
 
 /* fotky z Wikipédie (posiela sa iba názov článku) */
 async function wikiThumb(w) {
-  const c = LS.get('img.' + w, null); if (c !== null) return c;
-  if (!navigator.onLine) return '';
+  const c = LS.get('img2.' + w, null);
+  if (c && (c.u || Date.now() - c.t < 3 * 864e5)) return c.u;      // prázdny výsledok skúsiť znova po 3 dňoch
+  if (!navigator.onLine) return c ? c.u : '';
+  const [lang, ...rest] = w.split(':'); const title = rest.join(':');
+  let u = '', ok = false;
   try {
-    const [lang, ...rest] = w.split(':'); const title = rest.join(':');
-    const j = await (await fetch(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`)).json();
-    let u = (j.thumbnail && j.thumbnail.source) || '';
-    if (u && j.originalimage && j.originalimage.width >= 640) u = u.replace(/\/\d+px-/, '/640px-');
-    LS.set('img.' + w, u); return u;
-  } catch (e) { return ''; }
+    const r = await fetch(`https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`);
+    if (r.ok) { const j = await r.json(); u = (j.thumbnail && j.thumbnail.source) || ''; if (u && j.originalimage && j.originalimage.width >= 640) u = u.replace(/\/\d+px-/, '/640px-'); }
+    ok = r.ok || r.status === 404;
+    if (!u) {   // náhradné hľadanie podľa názvu
+      const q = `https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=1&gsrsearch=${encodeURIComponent(title.replace(/_/g, ' '))}&prop=pageimages&piprop=thumbnail&pithumbsize=640`;
+      const j = await (await fetch(q)).json(); const p = j.query && Object.values(j.query.pages || {})[0];
+      u = (p && p.thumbnail && p.thumbnail.source) || ''; ok = true;
+    }
+  } catch (e) { ok = false; }
+  if (ok) LS.set('img2.' + w, { u, t: Date.now() });
+  return u;
 }
 function fillPhotos() {
   document.querySelectorAll('[data-wiki]').forEach(async el => {
+    if (el.querySelector('img')) return;
     const u = await wikiThumb(el.dataset.wiki); if (!u) return;
-    const img = new Image(); img.loading = 'lazy'; img.alt = ''; img.src = u; img.onload = () => { el.innerHTML = ''; el.appendChild(img); };
+    const icon = el.innerHTML; const img = document.createElement('img');
+    img.alt = ''; img.decoding = 'async'; img.loading = 'lazy';
+    img.onerror = () => { el.innerHTML = icon; };
+    el.innerHTML = ''; el.appendChild(img); img.src = u;     // obrázok je hneď v stránke, takže sa načíta aj „lazy“
   });
 }
 async function cachePhotos() {
   const ws = [...new Set((D().Tipy || []).map(t => t.foto).filter(Boolean))]; let n = 0;
   toast('Sťahujem fotky…');
   for (const w of ws) { const u = await wikiThumb(w); if (u) { try { await fetch(u, { mode: 'no-cors' }); n++; } catch (e) {} } }
-  toast(`Uložených ${n} fotiek`);
+  toast(`Uložených ${n} z ${ws.length} fotiek`); render();
 }
 
 /* načítanie odporúčaných tipov do tabuľky */

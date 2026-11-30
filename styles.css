@@ -96,7 +96,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .chip.on{background:var(--acc);color:var(--ontx);border-color:var(--acc);font-weight:600}
 .card.tip{padding:0;overflow:hidden;display:flex;flex-direction:column}
 .tip .ph{aspect-ratio:16/9;background:linear-gradient(135deg,var(--ph1),var(--ph2) 60%,var(--ph3));display:flex;align-items:center;justify-content:center;font-size:44px;overflow:hidden}
-.tip .ph img,.th img{width:100%;height:100%;object-fit:cover;display:block}
+.tip .ph img,.th img{width:100%;height:100%;object-fit:cover;display:block;background:var(--ph2)}
 .tipbody{padding:14px 16px 12px;display:flex;flex-direction:column;gap:8px;flex:1}
 .tipbody p{margin:0}
 .tags{display:flex;flex-wrap:wrap;gap:6px}
