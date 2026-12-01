@@ -137,3 +137,57 @@ label.btn{cursor:pointer}
 .docact select{min-width:0;width:100%}
 .dl{display:inline-flex;align-items:center;gap:4px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .item>div{min-width:0}
+
+.tipopen{cursor:pointer}
+.more{color:var(--acc);font-weight:700}
+.tipdetail{align-items:stretch;max-width:720px;margin:0 auto;width:100%;gap:12px}
+.tipdetail .ph{width:100%;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:linear-gradient(135deg,var(--ph1),var(--ph2) 60%,var(--ph3));display:flex;align-items:center;justify-content:center;font-size:54px}
+.tipdetail .ph img{width:100%;height:100%;object-fit:cover}
+.wikibox p+p{margin-top:8px}
+
+/* dnes, balenie, bingo, frázy */
+.dnes .big2{font-size:26px;font-weight:700;color:var(--acc);margin:4px 0 6px}
+.uv{display:flex;flex-direction:column;gap:2px;margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--bg2);border:1px solid var(--line)}
+.uv.hi{border-color:var(--red)}
+.uv span{font-size:13px;color:var(--mut)}
+.menu.m3{grid-template-columns:1fr 1fr 1fr}
+.menu.m3 button{padding:14px 4px;font-size:13px}
+.bar{height:10px;border-radius:99px;background:var(--bg2);overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;background:var(--ok);transition:width .3s}
+.packrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line)}
+.packrow:first-of-type{border-top:0}
+.bingo{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:14px}
+.bcell{aspect-ratio:1;border-radius:12px;border:1px solid var(--line);background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px;overflow:hidden}
+.bcell span{font-size:24px;line-height:1}
+.bcell small{font-size:9px;line-height:1.1;color:var(--mut);text-align:center;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.bcell.on{background:var(--acc);border-color:var(--acc)}
+.bcell.on small{color:var(--ontx)}
+.bcell.free{background:var(--acc2);border-color:var(--acc2)}
+.bcell.free small{color:#fff}
+.badges{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.badge{text-align:center;padding:10px 4px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:11px;opacity:.5}
+.badge span{display:block;font-size:26px}
+.badge small{display:block;color:var(--mut)}
+.badge.on{opacity:1;border-color:var(--acc)}
+.fraza{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.fraza:first-of-type{border-top:0}
+.fraza b{font-size:16px}
+.vysl{font-size:12px;color:var(--acc2)}
+.say{min-width:40px;height:40px;font-size:18px}
+.kinfo{padding:6px 0;border-top:1px solid var(--line)}
+.kinfo:first-of-type{border-top:0}
+.kinfo p{margin-top:2px}
+
+/* kvíz a vlajky */
+.qtext{font-size:18px;line-height:1.35;margin-bottom:12px}
+.answers{display:grid;gap:8px}
+.ans{padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg2);text-align:left;font-size:15px}
+.ans.right{background:var(--ok);border-color:var(--ok);color:#fff;font-weight:600}
+.ans.wrong{background:var(--red);border-color:var(--red);color:#fff}
+.ans.dim{opacity:.5}
+.fact{margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--bg2);border-left:4px solid var(--red)}
+.fact.ok{border-left-color:var(--ok)}
+.fact p{margin-top:4px}
+.flagbox{display:flex;justify-content:center;align-items:center;min-height:150px;margin-bottom:14px}
+.flagbox img{max-width:100%;max-height:180px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.femoji{font-size:110px;line-height:1}

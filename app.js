@@ -7,6 +7,7 @@ const TZ = 'America/Sao_Paulo';            // AR, UY, BR = UTC−3
 // Disk: čítanie a nahrávanie potvrdení v priečinku cesty (appka pracuje iba s priečinkom, v ktorom je tabuľka)
 const SCOPE = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive';
 const SCOPE_VER = 2;
+const APP_VER = '1.16 · 1. 12. 2026';
 const API = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('cesta.' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
@@ -145,6 +146,8 @@ async function sync() {
     S.data = parse(res.valueRanges);
     S.data.Kurzy = await kurzySheet();
     S.data.Dokumenty = await dokumentySheet();
+    S.data.Balenie = await sheetList('Balenie', PACK_KEYS, ['Vec', 'Kategória', 'Zbalené (áno/nie)', 'Kto'], PACK_SEED);
+    S.data.Bingo = await sheetList('Bingo', ['id', 'datum'], ['Úloha', 'Splnené']);
     await listDocs();
     S.syncedAt = Date.now();
     LS.set('data', S.data); LS.set('syncedAt', S.syncedAt);
@@ -177,7 +180,7 @@ function queue(op) { if (S.demo) return;   // ukážka: zmeny sa nikam neposiela
   S.queue.push(op); LS.set('queue', S.queue); LS.set('data', S.data); status(); if (navigator.onLine) sync(); }
 
 async function loadDemo() {
-  try { const r = await fetch('demo.json'); const j = await r.json(); S.docs = j.Docs || []; S.data = Object.assign(j, { Dokumenty: (S.data && S.data.Dokumenty) || j.Dokumenty || [] }); S.syncedAt = Date.now(); } catch (e) { S.err = 'demo.json chýba'; }
+  try { const r = await fetch('demo.json'); const j = await r.json(); S.docs = j.Docs || []; j.Balenie = (S.data && S.data.Balenie) || PACK_SEED.map((x, i) => ({ vec: x[0], kat: x[1], zbalene: i < 6 ? 'áno' : 'nie', kto: '', _row: i + 2 })); j.Bingo = (S.data && S.data.Bingo) || [{ id: 'b1', datum: '2026-12-28' }, { id: 'b6', datum: '2026-12-25' }, { id: 'b11', datum: '2026-12-26' }, { id: 'b13', datum: '2027-01-10' }]; S.data = Object.assign(j, { Dokumenty: (S.data && S.data.Dokumenty) || j.Dokumenty || [] }); S.syncedAt = Date.now(); } catch (e) { S.err = 'demo.json chýba'; }
   status(); render();
 }
 
@@ -227,19 +230,21 @@ function allItems() {
 /* ---------- počasie (Open-Meteo, posiela sa iba poloha mesta) ---------- */
 const WX = { 0:'☀️',1:'🌤️',2:'⛅',3:'☁️',45:'🌫️',48:'🌫️',51:'🌦️',53:'🌦️',55:'🌦️',61:'🌧️',63:'🌧️',65:'🌧️',80:'🌦️',81:'🌧️',82:'⛈️',95:'⛈️',96:'⛈️',99:'⛈️' };
 async function weather(key) {
-  const cache = LS.get('wx.' + key, null);
+  const cache = LS.get('wx2.' + key, null);
   if (cache && Date.now() - cache.t < 3 * 3600e3) return cache.d;
   if (!navigator.onLine) return cache ? cache.d : null;
   try {
     const [la, lo] = PLACES[key];
-    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=${encodeURIComponent(TZ)}&forecast_days=16`);
-    const j = await r.json(); const d = j.daily; LS.set('wx.' + key, { t: Date.now(), d }); return d;
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max&timezone=${encodeURIComponent(TZ)}&forecast_days=16`);
+    const j = await r.json(); const d = j.daily; LS.set('wx2.' + key, { t: Date.now(), d }); return d;
   } catch (e) { return cache ? cache.d : null; }
 }
 async function wxBlock(p) {
   const d = await weather(p.key); const days = [];
-  if (d) d.time.forEach((t, i) => { if (t >= p.od && t < p.do) days.push(`<div>${fmtD(t, true)}<b>${WX[d.weather_code[i]] || '🌡️'}</b>${Math.round(d.temperature_2m_max[i])}° / ${Math.round(d.temperature_2m_min[i])}°<br><span class="muted">💧${d.precipitation_probability_max[i] ?? '–'} %</span></div>`); });
-  if (days.length) return `<div class="wx">${days.join('')}</div>`;
+  if (d) d.time.forEach((t, i) => { if (t >= p.od && t < p.do) days.push(`<div>${fmtD(t, true)}<b>${WX[d.weather_code[i]] || '🌡️'}</b>${Math.round(d.temperature_2m_max[i])}° / ${Math.round(d.temperature_2m_min[i])}°<br><span class="muted">💧${d.precipitation_probability_max[i] ?? '–'} %</span>${d.uv_index_max ? `<br><span class="muted">UV ${Math.round(d.uv_index_max[i])}</span>` : ''}</div>`); });
+  const ti = d ? d.time.indexOf(todayISO()) : -1;
+  if (days.length && ti >= 0 && d.uv_index_max && todayISO() >= p.od && todayISO() < p.do) days.unshift('UV:' + d.uv_index_max[ti]);
+  if (days.length) { let uv = ''; if (String(days[0]).startsWith('UV:')) uv = uvInfo(Number(days.shift().slice(3))); return uv + `<div class="wx">${days.join('')}</div>`; }
   const from = addDays(p.od, -15);
   return `<p class="muted center" style="margin-top:8px">${todayISO() < from ? 'Predpoveď bude dostupná od ' + fmtD(from) : (d ? 'Predpoveď pre tieto dni nie je k dispozícii' : 'Počasie sa načíta po pripojení')}</p>`;
 }
@@ -469,6 +474,7 @@ function vPrehlad() {
   const wp = s && placeKey(s.miesto) && PLACES[placeKey(s.miesto)] ? { name: s.miesto, key: placeKey(s.miesto), od: focus, do: addDays(focus, 7) } : null;
   return `<div class="card hero">${hero}
       <div class="stats"><div><b>${diffDays(a, b) + 1}</b><span>dní</span></div><div><b>${(D().Lety || []).length}</b><span>letov</span></div><div><b>${nights}</b><span>nocí</span></div></div></div>
+    ${vDnes()}
     <div class="btns" style="grid-template-columns:1fr 1fr 1fr"><button class="btn pri" data-go="doklady">📄 Potvrdenia</button><button class="btn" data-go="meny">💱 Kalkulačka</button><button class="btn" data-go="vydavky">💳 Výdavok</button></div>
     <h2>Najbližšie</h2>
     ${next.length ? next.map(r => `<div class="muted" style="margin:4px 4px">${fmtD(r.datum, true)}</div>` + itemCard(r)).join('') : '<div class="empty">Žiadne ďalšie body programu</div>'}
@@ -480,7 +486,7 @@ function vPrehlad() {
 function planBlock(d) {
   const P = planned(d); if (!P.length) return '';
   return `<div class="card planday"><div class="row"><h3>⭐ Plán výletov</h3><span class="muted">${P.length}</span></div>
-    ${P.map((t, i) => `<div class="pl">${tipPhoto(t, 'th')}<div><b>${i + 1}. ${nb(t.tip)}</b><div class="muted">${esc(t.miesto.replace(/\s*\(.*\)/, ''))}${t.cas ? ' · ⏱ ' + esc(t.cas) : ''}</div></div>
+    ${P.map((t, i) => `<div class="pl">${tipPhoto(t, 'th')}<div class="tipopen" data-tipi="${(D().Tipy || []).indexOf(t)}"><b>${i + 1}. ${nb(t.tip)}</b><div class="muted">${esc(t.miesto.replace(/\s*\(.*\)/, ''))}${t.cas ? ' · ⏱ ' + esc(t.cas) : ''}</div></div>
       <span class="plbtn">${t.adresa ? `<a class="mini" href="${mapsUrl(t.adresa)}" target="_blank">📍</a>` : ''}<button class="mini" data-mv="${t._row || ''}" data-d="-1">↑</button><button class="mini" data-mv="${t._row || ''}" data-d="1">↓</button></span></div>`).join('')}</div>`;
 }
 function vItinerar() {
@@ -524,14 +530,300 @@ function stayCard(u, small) {
 }
 function vUbytovanie() { const U = D().Ubytovanie || []; return '<h2>Ubytovanie</h2>' + (U.length ? `<div class="grid two">${U.map(u => stayCard(u)).join('')}</div>` : emptyState()); }
 
+/* ================= Dnes: najbližší presun, UV, doklady ================= */
+const COUNTRY = { 'viedeň': 'EU', 'vieden': 'EU', 'paríž': 'EU', 'pariz': 'EU', 'buenos aires': 'AR', montevideo: 'UY', 'punta del este': 'UY', 'sao paulo': 'BR', brasilia: 'BR', santos: 'BR', buzios: 'BR', salvador: 'BR', maceio: 'BR', 'rio de janeiro': 'BR' };
+const countryOf = x => { const n = norm(x); const k = Object.keys(COUNTRY).find(c => n.includes(norm(c))); return k ? COUNTRY[k] : ''; };
+const TRANSFER = new Set(['let', 'trajekt', 'auto', 'autobus', 'loď', 'lod']);
+function itemTime(r) { const off = countryOf(r.odkial) === 'EU' ? '+01:00' : '-03:00'; return new Date(`${r.datum}T${(r.cas || '00:00').slice(0, 5)}:00${off}`); }
+function fmtLeft(ms) {
+  if (ms < 0) return 'práve teraz'; const m = Math.round(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mi = m % 60;
+  return 'o ' + (d ? `${d} d ${h} h` : h ? `${h} h ${mi} min` : `${mi} min`);
+}
+function nextTransfer() {
+  const now = Date.now();
+  return allItems().filter(r => TRANSFER.has(norm(r.typ)) && r.cas && itemTime(r).getTime() > now - 30 * 60000).sort((a, b) => itemTime(a) - itemTime(b))[0];
+}
+function vDnes() {
+  const r = nextTransfer(); if (!r) return '';
+  const typ = norm(r.typ), intl = countryOf(r.odkial) && countryOf(r.kam) && countryOf(r.odkial) !== countryOf(r.kam);
+  const lead = typ === 'let' ? (intl ? 180 : 120) : typ === 'trajekt' ? 120 : typ === 'auto' ? 15 : typ === 'autobus' ? 20 : 0;
+  const t = itemTime(r); const be = new Date(t.getTime() - lead * 60000);
+  const hm = d => new Intl.DateTimeFormat('sk-SK', { timeZone: countryOf(r.odkial) === 'EU' ? 'Europe/Vienna' : TZ, hour: '2-digit', minute: '2-digit' }).format(d);
+  const tip = typ === 'let' ? `Byť na letisku najneskôr o ${hm(be)} (${intl ? '3 h – medzinárodný let' : '2 h – vnútroštátny let'}).` : typ === 'trajekt' ? `Byť v prístave o ${hm(be)} (2 h pred odchodom).` : lead ? `Pripraviť sa o ${hm(be)}.` : '';
+  return `<div class="card hl dnes"><div class="row"><h3>⏱ Najbližší presun</h3><span class="tag">${fmtD(r.datum, true)} · ${esc(r.cas)}</span></div>
+    <div class="big2">${fmtLeft(t - Date.now())}</div>
+    <div><b>${ICON[typ] || '•'} ${nb(r.odkial)}${r.kam ? ' → ' + nb(r.kam) : ''}</b> · ${nb(r.popis)}</div>
+    ${tip ? `<p class="j" style="margin-top:6px">${nb(tip)}</p>` : ''}
+    <div class="doclinks">${intl ? '<span class="chip on small">🛂 Pasy</span>' : ''}${typ === 'auto' ? '<span class="chip on small">🪪 Vodičský preukaz + kreditná karta</span>' : ''}</div>
+    ${docPicker(r)}</div>`;
+}
+function uvInfo(u) {
+  if (u == null) return '';
+  const lvl = u >= 11 ? ['extrémne', 'Krém 50+, klobúk, tričko do vody, medzi 11:00 a 15:00 v tieni.'] : u >= 8 ? ['veľmi vysoké', 'Krém 50+, klobúk a okuliare, na poludnie do tieňa.'] : u >= 6 ? ['vysoké', 'Krém a pokrývka hlavy.'] : u >= 3 ? ['stredné', 'Krém pri dlhšom pobyte vonku.'] : ['nízke', ''];
+  return `<div class="uv ${u >= 8 ? 'hi' : ''}"><b>☀️ UV ${Math.round(u)} – ${lvl[0]}</b>${lvl[1] ? `<span>${lvl[1]}</span>` : ''}</div>`;
+}
+
+/* ================= spoločné hárky: Balenie, Bingo ================= */
+async function sheetList(name, keys, header, seed) {
+  const cols = String.fromCharCode(64 + keys.length);
+  const read = async () => ((await api('/values/' + encodeURIComponent(`${name}!A2:${cols}`))).values || [])
+    .map((r, i) => Object.assign({ _row: i + 2 }, Object.fromEntries(keys.map((k, j) => [k, r[j] || ''])))).filter(o => o[keys[0]]);
+  try { return await read(); } catch (e) {
+    try {
+      await api(':batchUpdate', { method: 'POST', body: JSON.stringify({ requests: [{ addSheet: { properties: { title: name } } }] }) });
+      await api('/values/' + encodeURIComponent(`${name}!A1:${cols}${1 + (seed || []).length}`) + '?valueInputOption=RAW', { method: 'PUT', body: JSON.stringify({ values: [header].concat(seed || []) }) });
+      return await read();
+    } catch (e2) { return []; }
+  }
+}
+const PACK_KEYS = ['vec', 'kat', 'zbalene', 'kto'];
+const PACK_SEED = [
+  ['Doklady', 'Doklady a peniaze'], ['Pasy', 'Doklady a peniaze'], ['Peniaze', 'Doklady a peniaze'], ['Drobné na prepitné', 'Doklady a peniaze'],
+  ['Šľapky', 'Pláž a voda'], ['Plavky', 'Pláž a voda'], ['Plavecké okuliare', 'Pláž a voda'], ['Plutvy, šnorchel', 'Pláž a voda'], ['Topánky do vody', 'Pláž a voda'], ['Na pláž – hračky, stan, šport, deka', 'Pláž a voda'],
+  ['Okuliare', 'Oblečenie a doplnky'], ['Športové okuliare', 'Oblečenie a doplnky'], ['Šiltovka', 'Oblečenie a doplnky'], ['Pršiplášte', 'Oblečenie a doplnky'], ['Traks', 'Oblečenie a doplnky'], ['Vejáre', 'Oblečenie a doplnky'],
+  ['Nabíjačky', 'Elektronika'], ['Powerbanka', 'Elektronika'], ['Slúchadlá', 'Elektronika'], ['Rozdvojka, adaptér', 'Elektronika'], ['Repráčik', 'Elektronika'], ['Kodi', 'Elektronika'],
+  ['Hygienické potreby', 'Hygiena a zdravie'], ['Vlhčené obrúsky', 'Hygiena a zdravie'], ['Lieky', 'Hygiena a zdravie'], ['Opaľovací krém', 'Hygiena a zdravie'], ['Holiaci strojček', 'Hygiena a zdravie'],
+  ['Na spanie', 'Spánok a cesta'], ['Štuple do uší', 'Spánok a cesta'], ['Vankúš', 'Spánok a cesta'], ['Nafukovací vankúš na cestu', 'Spánok a cesta'],
+  ['Kniha', 'Zábava'], ['Krížovky', 'Zábava'], ['Karty – sedma, žolík', 'Zábava'], ['Kolobežka', 'Zábava'], ['Ďalekohľad', 'Zábava'],
+  ['Kávovar, šálky, lyžičky', 'Kuchynka'], ['Príbor', 'Kuchynka'], ['Švajčiarsky nožík', 'Kuchynka']
+].map(([v, k]) => [v, k, 'nie', '']);
+const PACK_TIPS = [
+  ['Adaptér do zásuvky typ I (Argentína, Uruguaj)', 'Elektronika'], ['Adaptér do zásuvky typ N (Brazília)', 'Elektronika'],
+  ['Repelent proti komárom', 'Hygiena a zdravie'], ['Tabletky proti nevoľnosti (loď)', 'Hygiena a zdravie'], ['Krém po opaľovaní', 'Hygiena a zdravie'],
+  ['Kópie pasov (papier aj v mobile)', 'Doklady a peniaze'], ['Kreditná karta na zálohu za auto', 'Doklady a peniaze'], ['Medzinárodný vodičský preukaz', 'Doklady a peniaze'], ['Doklad o cestovnom poistení', 'Doklady a peniaze'],
+  ['Niečo biele na Biely večer na lodi', 'Oblečenie a doplnky'], ['Tričko do vody s UV ochranou', 'Pláž a voda'], ['Fľaša na vodu', 'Spánok a cesta'], ['Vodotesný obal na mobil', 'Pláž a voda']
+];
+function vBalenie() {
+  const L = D().Balenie || []; const done = L.filter(x => norm(x.zbalene) === 'ano').length;
+  const cats = [...new Set(L.map(x => x.kat || 'Ostatné'))];
+  const have = new Set(L.map(x => norm(x.vec)));
+  const tips = PACK_TIPS.filter(t => !have.has(norm(t[0])));
+  return `<h2>Zoznam vecí</h2>
+    <div class="card"><div class="row"><b>Zbalené ${done} / ${L.length}</b><span class="muted">${L.length ? Math.round(done / L.length * 100) : 0} %</span></div>
+      <div class="bar"><i style="width:${L.length ? done / L.length * 100 : 0}%"></i></div></div>
+    <div class="card" style="margin-top:12px"><h3>➕ Pridať vec</h3><div class="form">
+      <input id="pVec" class="full" placeholder="Čo pribaliť">
+      <select id="pKat">${[...new Set(cats.concat(['Doklady a peniaze', 'Pláž a voda', 'Oblečenie a doplnky', 'Elektronika', 'Hygiena a zdravie', 'Spánok a cesta', 'Zábava', 'Kuchynka', 'Ostatné']))].map(c => `<option>${esc(c)}</option>`).join('')}</select>
+      <input id="pKto" placeholder="Kto balí (nepovinné)">
+      <button class="btn pri full" id="pAdd">Pridať</button></div></div>
+    ${cats.map(c => `<div class="card" style="margin-top:12px"><h3>${esc(c)}</h3>${L.filter(x => (x.kat || 'Ostatné') === c).map(x => `
+      <div class="packrow"><label class="check"><input type="checkbox" data-pack="${x._row || ''}" ${norm(x.zbalene) === 'ano' ? 'checked' : ''} ${x._row ? '' : 'disabled'}>
+        <span class="${norm(x.zbalene) === 'ano' ? 'done' : ''}">${nb(x.vec)}${x.kto ? ` <span class="tag">${esc(x.kto)}</span>` : ''}</span></label>
+        <button class="mini" data-unpack="${x._row || ''}" title="Vymazať" ${x._row ? '' : 'disabled'}>✕</button></div>`).join('')}</div>`).join('')}
+    ${tips.length ? `<div class="card" style="margin-top:12px"><h3>💡 Návrhy na doplnenie</h3><p class="muted">Ťuknutím pridáte do zoznamu.</p><div class="doclinks">${tips.map(t => `<button class="chip small" data-addtip="${esc(t[0])}" data-kat="${esc(t[1])}">＋ ${esc(t[0])}</button>`).join('')}</div></div>` : ''}`;
+}
+
+/* ================= Bingo pre cestovateľku ================= */
+const BINGO = [
+  ['b1', '🦭', 'Uvidieť lachtana', 'zviera'], ['b2', '🐬', 'Zahliadnuť delfína alebo lietajúcu rybu', 'zviera'], ['b3', '🐒', 'Uvidieť opičku', 'zviera'], ['b4', '🦜', 'Uvidieť papagája', 'zviera'], ['b5', '🐢', 'Uvidieť morskú korytnačku', 'zviera'],
+  ['b6', '🍮', 'Ochutnať dulce de leche', 'jedlo'], ['b7', '🫐', 'Zjesť açaí v miske', 'jedlo'], ['b8', '🧀', 'Ochutnať pão de queijo', 'jedlo'], ['b26', '🦆', 'Nájsť kačičku na lodi', 'zážitok'], ['b10', '🍫', 'Ochutnať brigadeiro', 'jedlo'],
+  ['b11', '💃', 'Uvidieť tanečníkov tanga', 'zážitok'], ['b12', '🥁', 'Uvidieť capoeiru alebo bubeníkov', 'zážitok'], ['b13', '🙏', 'Odfotiť sa pri soche Krista', 'miesto'], ['b14', '🚠', 'Ísť lanovkou na Cukrovú homoľu', 'miesto'],
+  ['b25', '🛝', 'Zviesť sa na tobogane', 'zážitok'],
+  ['b15', '🎨', 'Nájsť slovenskú kachličku na schodoch Selarón', 'miesto'], ['b16', '✋', 'Odfotiť sa pri prstoch v piesku', 'miesto'], ['b17', '🎗️', 'Uviazať si stužku želaní v Salvadore', 'miesto'], ['b18', '🌅', 'Zatlieskať západu slnka', 'zážitok'],
+  ['b19', '🤖', 'Nájsť robota Roba na lodi', 'zážitok'], ['b20', '🤿', 'Šnorchlovať a vidieť rybky', 'zážitok'], ['b21', '🗣️', 'Povedať „gracias“ aj „obrigada“', 'zážitok'], ['b22', '🌊', 'Okúpať sa v Atlantiku', 'zážitok'], ['b23', '🎆', 'Pozerať silvestrovský ohňostroj', 'zážitok'], ['b24', '💱', 'Zaplatiť sama v troch menách', 'zážitok']
+];
+const BADGES = [['zviera', '🦁', 'Prieskumníčka zvierat'], ['jedlo', '😋', 'Malá gurmánka'], ['miesto', '📸', 'Lovkyňa pamiatok'], ['zážitok', '✨', 'Dobrodruhá']];
+function bingoDone() { return new Set((D().Bingo || []).map(x => x.id)); }
+function bingoLines(done) {
+  const g = BINGO.map(b => done.has(b[0])); let n = 0;
+  for (let i = 0; i < 5; i++) { if ([0, 1, 2, 3, 4].every(j => g[i * 5 + j])) n++; if ([0, 1, 2, 3, 4].every(j => g[j * 5 + i])) n++; }
+  if ([0, 6, 12, 18, 24].every(i => g[i])) n++; if ([4, 8, 12, 16, 20].every(i => g[i])) n++; return n;
+}
+function vBingo() {
+  const done = bingoDone(); const cnt = BINGO.filter(b => done.has(b[0])).length; const lines = bingoLines(done);
+  const pts = cnt * 10 + lines * 50;
+  const badges = BADGES.map(([k, ic, n]) => { const all = BINGO.filter(b => b[3] === k); const ok = all.every(b => done.has(b[0])); return `<div class="badge ${ok ? 'on' : ''}"><span>${ic}</span>${n}<small>${all.filter(b => done.has(b[0])).length}/${all.length}</small></div>`; }).join('');
+  return `<h2>Cestovateľské bingo</h2>
+    <div class="card hero"><div class="big">${pts} bodov</div><div class="muted">${cnt} z ${BINGO.length} úloh · ${lines} ${lines === 1 ? 'bingo' : 'bingá'} (+50 b. za každý riadok, stĺpec či uhlopriečku)</div></div>
+    <div class="bingo">${BINGO.map(b => `<button class="bcell ${done.has(b[0]) ? 'on' : ''} ${b[0] === 'FREE' ? 'free' : ''}" data-bingo="${b[0]}"><span>${b[1]}</span><small>${esc(b[2])}</small></button>`).join('')}</div>
+    <h2>Odznaky</h2><div class="badges">${badges}</div>
+    <p class="muted center j" style="margin-top:10px">Ťuknutím na políčko úlohu splníš alebo zrušíš. Body vidia všetci v&nbsp;appke.</p>`;
+}
+
+/* ================= Slovníček fráz ================= */
+const FRAZY = [
+  ['Základné', [
+    ['Ahoj', 'Hola', 'ola', 'Olá', 'olá'], ['Dobré ráno', 'Buenos días', 'buenos días', 'Bom dia', 'bon džia'], ['Dobrý deň (popoludní)', 'Buenas tardes', 'buenas tardes', 'Boa tarde', 'boa tardži'],
+    ['Dobrý večer / Dobrú noc', 'Buenas noches', 'buenas nočes', 'Boa noite', 'boa nojči'], ['Ďakujem', 'Gracias', 'grasias', 'Obrigada (žena) / Obrigado (muž)', 'obrigada / obrigadu'],
+    ['Prosím (keď niečo chcem)', 'Por favor', 'por fabor', 'Por favor', 'pur favor'], ['Nie je za čo', 'De nada', 'de nada', 'De nada', 'dži nada'], ['Prepáčte', 'Disculpe', 'diskulpe', 'Desculpe', 'džiskulpi'],
+    ['Áno / Nie', 'Sí / No', 'sí / no', 'Sim / Não', 'sin / naun'], ['Volám sa …', 'Me llamo …', 'me šamo … (v Argentíne)', 'Meu nome é …', 'meu nomi é …'], ['Mám 11 rokov', 'Tengo once años', 'tengo onse aňos', 'Tenho onze anos', 'teňu onzi anus']]],
+  ['Jedlo a nákupy', [
+    ['Koľko to stojí?', '¿Cuánto cuesta?', 'kuanto kuesta', 'Quanto custa?', 'kuantu kusta'], ['Zmrzlinu, prosím', 'Un helado, por favor', 'un elado, por fabor', 'Um sorvete, por favor', 'un sorveči, pur favor'],
+    ['Účet, prosím', 'La cuenta, por favor', 'la kuenta, por fabor', 'A conta, por favor', 'a konta, pur favor'], ['Vodu bez bubliniek', 'Agua sin gas', 'agua sin gas', 'Água sem gás', 'agua sen gas'],
+    ['Je to chutné!', '¡Está rico!', 'está riko', 'Está gostoso!', 'istá gostozu'], ['Môžem platiť kartou?', '¿Puedo pagar con tarjeta?', 'puedo pagar kon tarcheta', 'Posso pagar com cartão?', 'posu pagar kon kartaun']]],
+  ['Orientácia a pomoc', [
+    ['Kde je toaleta?', '¿Dónde está el baño?', 'donde está el baňo', 'Onde fica o banheiro?', 'ondži fika u baňejru'], ['Kde je pláž?', '¿Dónde está la playa?', 'donde está la plaša', 'Onde fica a praia?', 'ondži fika a praja'],
+    ['Nerozumiem', 'No entiendo', 'no entiendo', 'Não entendo', 'naun entendu'], ['Hovoríte po anglicky?', '¿Habla inglés?', 'abla inglés', 'Fala inglês?', 'fala inglés'],
+    ['Stratila som sa', 'Me perdí', 'me perdí', 'Estou perdida', 'istou perdžida'], ['Pomoc!', '¡Ayuda!', 'ajuda', 'Socorro!', 'sokohu'], ['Zavolajte lekára', 'Llame a un médico', 'šame a un mediko', 'Chame um médico', 'šami un mežiku']]]
+];
+function speak(text, lang) {
+  if (!('speechSynthesis' in window)) return toast('Tento telefón nevie čítať nahlas');
+  const u = new SpeechSynthesisUtterance(text.replace(/\(.*?\)/g, '').split('/')[0]); u.lang = lang; u.rate = 0.85;
+  const v = speechSynthesis.getVoices().find(x => x.lang.replace('_', '-').toLowerCase().startsWith(lang.toLowerCase())); if (v) u.voice = v;
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+function vFrazy() {
+  const lang = S.frLang || 'es';
+  return `<h2>Slovníček fráz</h2>
+    <div class="chips" style="justify-content:center"><button class="chip ${lang === 'es' ? 'on' : ''}" data-fr="es">🇦🇷 🇺🇾 Španielsky</button><button class="chip ${lang === 'pt' ? 'on' : ''}" data-fr="pt">🇧🇷 Portugalsky</button></div>
+    ${FRAZY.map(([cat, list]) => `<div class="card" style="margin-bottom:12px"><h3>${esc(cat)}</h3>${list.map(f => { const t = lang === 'es' ? f[1] : f[3], p = lang === 'es' ? f[2] : f[4];
+      return `<div class="fraza"><div><div class="muted">${esc(f[0])}</div><b>${esc(t)}</b><div class="vysl">[${esc(p)}]</div></div><button class="mini say" data-say="${esc(t)}" data-lang="${lang === 'es' ? 'es-AR' : 'pt-BR'}" title="Prečítať nahlas">🔊</button></div>`; }).join('')}</div>`).join('')}
+    <p class="muted center j">Hlas používa telefón. Bez internetu funguje, ak má telefón stiahnutý hlas pre španielčinu alebo portugalčinu (Nastavenia → Prevod textu na reč).</p>`;
+}
+
+/* ================= Núdzová karta ================= */
+function vNudzove() {
+  const ins = LS.get('poistenie', { nazov: '', tel: '', cislo: '' });
+  const hotels = (D().Ubytovanie || []).filter(u => u.tel);
+  const row = (t, n, sub) => `<div class="packrow"><div><b>${esc(t)}</b>${sub ? `<div class="muted">${nb(sub)}</div>` : ''}</div>${n ? `<a class="btn pri" href="${telUrl(n)}">📞 ${esc(n)}</a>` : ''}</div>`;
+  return `<h2>🆘 Núdzová karta</h2>
+    <div class="card"><h3>Tiesňové čísla</h3>
+      ${row('🇦🇷 Argentína – polícia', '911', 'Záchranka 107, hasiči 100')}${row('🇦🇷 Argentína – záchranka', '107', '')}
+      ${row('🇺🇾 Uruguaj – všetky zložky', '911', '')}
+      ${row('🇧🇷 Brazília – polícia', '190', 'Záchranka 192, hasiči 193')}${row('🇧🇷 Brazília – záchranka', '192', '')}</div>
+    <div class="card" style="margin-top:12px"><h3>Slovenské úrady</h3>
+      ${row('Konzulárna pohotovosť MZVEZ SR (24/7)', '+421 2 5978 5978', 'Pomoc pri strate pasu, okradnutí či nehode. Hovory spoplatňuje operátor.')}
+      ${row('Veľvyslanectvo SR v Buenos Aires', '+54 11 4801 3917', 'Av. Figueroa Alcorta 3240, Buenos Aires · emb.buenosaires@mzv.sk')}
+      ${row('Veľvyslanectvo SR v Brazílii', '+55 61 3443 1263', 'SES, Av. das Nações, Qd. 805, Lote 21B, Brasília')}
+      <p class="muted j" style="margin-top:8px">Ak slovenský úrad nie je nablízku, ako občan EÚ môžete požiadať o pomoc veľvyslanectvo ktorejkoľvek krajiny EÚ.</p></div>
+    <div class="card" style="margin-top:12px"><h3>Cestovné poistenie</h3>
+      ${ins.tel ? row(ins.nazov || 'Asistenčná služba poisťovne', ins.tel, ins.cislo ? 'Číslo poistky: ' + ins.cislo : '') : '<p class="muted">Zatiaľ nevyplnené.</p>'}
+      <div class="form"><input id="insN" placeholder="Poisťovňa" value="${esc(ins.nazov)}"><input id="insT" placeholder="Asistenčná linka" inputmode="tel" value="${esc(ins.tel)}">
+        <input id="insC" class="full" placeholder="Číslo poistky" value="${esc(ins.cislo)}"><button class="btn pri full" id="insSave">Uložiť do tohto telefónu</button></div>
+      <p class="muted j" style="margin-top:6px">Údaje o&nbsp;poistení sa ukladajú iba v&nbsp;tomto zariadení, nie do tabuľky.</p></div>
+    ${hotels.length ? `<div class="card" style="margin-top:12px"><h3>Ubytovanie</h3>${hotels.map(u => row(u.hotel, u.tel, u.miesto)).join('')}</div>` : ''}`;
+}
+
+/* ================= Informácie o krajinách ================= */
+const KRAJINY = [
+  ['🇦🇷', 'Argentína', [['Vstup', 'Občania SR bez víza na turistický pobyt do 90 dní, s platným pasom.'], ['Mena', 'Argentínske peso (ARS). Ceny sa rýchlo menia.'],
+    ['Platby', 'Zahraničné karty Visa a Mastercard sa prepočítavajú výhodným kurzom pre turistov (MEP), karta je preto dobrá voľba. Drobné v hotovosti sa hodia na taxík, prepitné a malé obchody, niektoré podniky dávajú zľavu za hotovosť.'],
+    ['Zásuvky', 'Typ I (šikmé ploché kolíky), menej často typ C (európska). 220 V – nabíjačky fungujú, treba adaptér typ I.'], ['Sprepitné', 'V reštaurácii zvyčajne okolo 10 %.'], ['Bezpečnosť', 'Pozor na mobily a tašky na verejnosti, v doprave a na terasách.']]],
+  ['🇺🇾', 'Uruguaj', [['Vstup', 'Bez víza do 90 dní. Na hranici sa vypĺňa vstupný a výstupný formulár.'], ['Mena', 'Uruguajské peso (UYU), často sa prijímajú aj americké doláre.'],
+    ['Platby', 'Karty sú bežne akceptované. V minulých sezónach dostávali turisti pri platbe zahraničnou kartou v reštauráciách späť časť DPH – overte, či to platí aj teraz.'],
+    ['Zásuvky', 'Viac typov (C, F, I, L), 220–230 V. Najistejší je univerzálny adaptér.'], ['Sprepitné', 'Okolo 10 % v reštauráciách.'], ['Auto', 'Okrem slovenského vodičského preukazu sa odporúča aj medzinárodný.']]],
+  ['🇧🇷', 'Brazília', [['Vstup', 'Občania SR bez víza na turistický pobyt do 90 dní, s platným pasom.'],
+    ['Očkovanie', 'Očkovanie proti žltej zimnici nie je povinné, ale odporúča sa – oblasť Brasílie (Distrito Federal) patrí medzi oblasti s odporúčaním. Treba ho dostať aspoň 10 dní pred cestou. Poraďte sa v centre cestovnej medicíny.'],
+    ['Mena', 'Brazílsky real (BRL). Karty sa akceptujú takmer všade, bežne aj bezkontaktne.'], ['Zásuvky', 'Typ N (a C). Napätie sa líši podľa mesta (127 V alebo 220 V) – nabíjačky mobilov to zvládnu, fén či kulmu skontrolujte.'],
+    ['Sprepitné', 'V reštauráciách sa často pripočíta 10 % „serviço“ priamo na účet.'], ['Komáre', 'Používajte repelent – chránia pred horúčkou dengue.'], ['Bezpečnosť', 'Mobil nenechávajte na stole a na pláži, cennosti nechajte v hoteli.']]]
+];
+function vKrajiny() {
+  return `<h2>Krajiny – užitočné info</h2>${KRAJINY.map(([f, n, rows]) => `<div class="card" style="margin-bottom:12px"><h3>${f} ${n}</h3>${rows.map(([k, v]) => `<div class="kinfo"><b>${esc(k)}</b><p class="j">${nb(v)}</p></div>`).join('')}</div>`).join('')}
+    <p class="muted center j">Orientačné informácie k&nbsp;30. 11. 2026. Pred odletom si podmienky vstupu overte na mzv.sk.</p>`;
+}
+
+/* ================= Kvíz o Južnej Amerike (s fun factmi) ================= */
+// [otázka, [možnosti], index správnej, fun fact]
+const KVIZ = [
+  ['Čo znamená v španielčine „lobo marino“, ako sa hovorí lachtanovi?', ['Morský vlk', 'Morská krava', 'Plávajúci pes', 'Vodný lev'], 0, 'Doslova „morský vlk“. V Punta del Este ich uvidíte v prístave, ako žobrú o ryby od rybárov – úplne bez hanby. 🦭'],
+  ['Prečo sa Rio de Janeiro volá „Januárová rieka“?', ['Portugalci tam prišli v januári a záliv si pomýlili s riekou', 'V januári tam vždy prší', 'Rieka tam zamŕza v januári', 'Mesto založil muž menom Janeiro'], 0, 'Moreplavci tam dorazili v januári 1502 a obrovský záliv považovali za ústie rieky. Rieka tam žiadna nie je – a vy tam budete tiež v januári! 😄'],
+  ['Koľkokrát vyhrala Brazília majstrovstvá sveta vo futbale?', ['5-krát', '3-krát', '7-krát', 'Nikdy'], 0, 'Päť titulov – najviac zo všetkých krajín. Preto má na drese päť hviezdičiek. ⚽'],
+  ['Ktorá krajina vyhrala úplne prvé majstrovstvá sveta vo futbale v roku 1930?', ['Uruguaj', 'Brazília', 'Argentína', 'Taliansko'], 0, 'Malý Uruguaj ich usporiadal aj vyhral. A v roku 1950 porazil Brazíliu priamo na Maracanã pred takmer 200 000 divákmi – Brazílčania to volajú „Maracanazo“ a dodnes ich to bolí. 😅'],
+  ['Akým jazykom hovoria v Brazílii?', ['Portugalsky', 'Španielsky', 'Brazílsky', 'Anglicky'], 0, 'Portugalsky – a v Brazílii žije asi 20-krát viac ľudí, ktorí hovoria po portugalsky, než v samotnom Portugalsku. 🇧🇷'],
+  ['Ako vysoká je socha Krista v Riu (bez podstavca)?', ['30 metrov', '10 metrov', '80 metrov', '150 metrov'], 0, 'Asi 30 metrov plus 8-metrový podstavec. A blesk do nej udrie niekoľkokrát do roka – občas jej musia opravovať prsty! ⚡'],
+  ['Ako dlho trvalo postaviť hlavné mesto Brasília?', ['Asi 4 roky', '50 rokov', '100 rokov', '1 rok'], 0, 'Celé mesto vyrástlo uprostred savany asi za 41 mesiacov a otvorili ho v roku 1960. Pri pohľade zhora vyzerá ako lietadlo alebo vták. ✈️'],
+  ['Koľkých rokov sa dožil architekt Oscar Niemeyer, ktorý navrhol budovy v Brasílii?', ['104', '64', '82', '120'], 0, 'Dožil sa 104 rokov a pracoval skoro do konca. Miloval krivky – hovoril, že pravý uhol ho nudí. 📐'],
+  ['Ktoré zviera je najväčší hlodavec na svete?', ['Kapybara', 'Bobor', 'Dikobraz', 'Svišť'], 0, 'Kapybara váži aj vyše 50 kg a je to najpokojnejšie zviera sveta – sedia na nej vtáky, opice aj mačky a jej je to úplne jedno. 😌'],
+  ['Prečo sa v srsti lenivca môžu zelenať riasy?', ['Je taký pomalý a vlhký, že v ňom rastú', 'Farbí sa, aby sa skryl', 'Jedáva riasy', 'To je len vtip'], 0, 'Lenivce sú také pomalé, že v ich vlhkej srsti rastú riasy – a to im pomáha splynúť so stromami. Zo stromu zliezajú asi raz za týždeň… na záchod. 🦥'],
+  ['Ako dlhý jazyk má mravčiar veľký?', ['Až okolo 60 cm', '5 cm', '2 metre', '15 cm'], 0, 'Až okolo 60 cm a za deň ním zje desaťtisíce mravcov a termitov. Zubov nemá ani jeden. 🐜'],
+  ['Na čo slúži tukanovi obrovský zobák?', ['Aj na chladenie tela', 'Na kopanie dier', 'Na plávanie', 'Na boj s jaguármi'], 0, 'Zobák je prekvapivo ľahký a tukan ním vyžaruje teplo – funguje ako klimatizácia. 🦜'],
+  ['Ako spia delfíny?', ['Polovicou mozgu – druhá polovica stráži', 'Vôbec nespia', 'Na dne mora', 'Len v zime'], 0, 'Jedna polovica mozgu spí a druhá dáva pozor a pripomína dýchanie. Predstav si spať jedným okom! 🐬'],
+  ['Ako ďaleko vie preletieť lietajúca ryba?', ['Až okolo 200 metrov', '2 metre', '5 kilometrov', 'Lietajú len v rozprávkach'], 0, 'Vyskočí z vody a plachtí na veľkých prsných plutvách. Z paluby lode ich možno uvidíš v dňoch na mori! 🐟'],
+  ['Kto v rodine nandu (juhoamerického pštrosa) sedí na vajciach?', ['Otec', 'Mama', 'Babka', 'Nikto, vajcia hreje slnko'], 0, 'Samec vysedáva vajcia aj od viacerých samíc a potom sa sám stará o mláďatá. Super otec! 🐣'],
+  ['Čím sa líši lachtan od tuleňa?', ['Lachtan má malé ušnice a vie „chodiť“ po predných plutvách', 'Lachtan nevie plávať', 'Tuleň je väčší vždy', 'Ničím'], 0, 'Lachtany majú malé uši a na súši sa dokážu postaviť na predné plutvy a dokonca cválať. Tulene sa plazia ako húsenice. 🦭'],
+  ['Z čoho je dulce de leche?', ['Z mlieka a cukru', 'Z banánov', 'Z kakaa a vajec', 'Z kukurice'], 0, 'Mlieko s cukrom sa varí hodiny, až z neho vznikne hustý karamel. Argentínčania ho dávajú do všetkého – do zmrzliny, na palacinky aj do sušienok alfajores. 🍮'],
+  ['Čo je maté?', ['Bylinkový nápoj, ktorý sa pije cez kovovú slamku z tekvičky', 'Druh futbalovej lopty', 'Tanec', 'Pečivo'], 0, 'Pije sa spoločne z jednej nádobky, ktorá koluje dookola. Pozor: keď povieš „gracias“, znamená to, že už viac nechceš! 🧉'],
+  ['V ktorej krajine je viac kráv ako ľudí?', ['V Uruguaji', 'Na Slovensku', 'V Brazílii', 'V Japonsku'], 0, 'Uruguaj má okolo 3,4 milióna obyvateľov a asi 12 miliónov kusov hovädzieho dobytka – zhruba tri kravy na človeka. 🐄'],
+  ['Z čoho je brazílske pão de queijo?', ['Z maniokovej múky a syra', 'Z pšeničnej múky', 'Z ryže', 'Z kukurice a banánov'], 0, 'Maniokový škrob ho robí krásne gumovým a je bez lepku. Brazílčania ho jedia na raňajky aj k olovrantu. 🧀'],
+  ['Čo je açaí?', ['Fialové bobule z palmy', 'Druh rýb', 'Tanec', 'Brazílsky syr'], 0, 'Bobule z amazonskej palmy sa mrazia a mixujú do misky s banánom a granolou. Pozor – farbia jazyk na fialovo! 🫐'],
+  ['Prečo sa Brazílčania na Silvestra obliekajú do bielej?', ['Pre šťastie a pokoj v novom roku', 'Lebo je horúco', 'Je to zákon', 'Aby ich bolo vidno v tme'], 0, 'Biela prináša pokoj a šťastie. A kto je o polnoci pri mori, preskočí sedem vĺn a ku každej si niečo zaželá. 🌊'],
+  ['Koľko ľudí oslavuje Silvester na pláži Copacabana?', ['Okolo 2 miliónov', '20 000', '200', '50 miliónov'], 0, 'Je to jedna z najväčších silvestrovských osláv na svete – ohňostroj sa púšťa aj z lodí na mori. 🎆'],
+  ['Kde vzniklo tango?', ['V Buenos Aires a Montevideu', 'V Španielsku', 'V Paríži', 'V Brazílii'], 0, 'Tango vzniklo v prístavných štvrtiach pri rieke Río de la Plata a je zapísané na zozname UNESCO. Kedysi ho spolu tancovali aj muži, keď si nacvičovali kroky. 💃'],
+  ['Ako široké je ústie rieky Río de la Plata, cez ktoré sa preplavíte trajektom?', ['Až okolo 220 km', '200 metrov', '2 km', '20 km'], 0, 'Je také široké, že z jedného brehu nevidno druhý – vyzerá ako more. Jeho voda je hnedá od bahna, ktoré nesú rieky. 🚢'],
+  ['Koľko mostov vedie cez hlavný tok Amazonky?', ['Ani jeden', 'Viac ako 100', 'Presne 3', '12'], 0, 'Najväčšia rieka sveta nemá cez hlavný tok ani jeden most – ľudia sa prepravujú loďami. 🛶'],
+  ['Ktoré pohorie je najdlhšie na súši na svete?', ['Andy', 'Himaláje', 'Alpy', 'Tatry'], 0, 'Andy merajú asi 7 000 km – ako keby siahali zo Slovenska až do Afriky a ešte kus ďalej. 🏔️'],
+  ['Ako sa volá najvyššia hora Ameriky (v Argentíne)?', ['Aconcagua', 'Kilimandžáro', 'Mount Everest', 'Gerlach'], 0, 'Aconcagua má takmer 7 000 metrov – je skoro trikrát vyššia ako Gerlachovský štít. ⛰️'],
+  ['Ako sa volá mesto v Argentíne, ktoré sa nazýva „koniec sveta“?', ['Ushuaia', 'Mendoza', 'Córdoba', 'Salta'], 0, 'Ushuaia leží úplne na juhu kontinentu a odtiaľ sa plaví do Antarktídy. Pošta tam dá do pasu pečiatku „Fin del mundo“. 🐧'],
+  ['Koľko krajín susedí s Brazíliou?', ['10', '3', '6', '14'], 0, 'Brazília hraničí so všetkými krajinami Južnej Ameriky okrem Čile a Ekvádoru. Je to piata najväčšia krajina sveta. 🗺️'],
+  ['Prečo budete mať na Vianoce leto?', ['Na južnej pologuli sú ročné obdobia opačne', 'Kvôli globálnemu otepleniu', 'Lebo sú bližšie k Mesiacu', 'Vianoce tam nie sú'], 0, 'Keď je u nás zima, na južnej pologuli je leto. Vianoce v plavkách a Silvester na pláži! 🎄🏖️'],
+  ['Z koľkých krajín sú kachličky na schodoch Selarón v Riu?', ['Z vyše 60 krajín', 'Iba z Brazílie', 'Z 5 krajín', 'Zo 100 000 krajín'], 0, 'Čilský umelec Jorge Selarón na nich pracoval vyše 20 rokov a kachličky mu posielali ľudia z celého sveta. Skús nájsť slovenskú! 🎨'],
+  ['Čo znamená argentínske slovo „che“?', ['Niečo ako „hej, kamoš“', 'Ďakujem', 'Dovidenia', 'Čokoláda'], 0, 'Argentínčania ho hovoria stále. Odtiaľ dostal prezývku aj slávny Che Guevara – lebo tak oslovoval každého. 👋'],
+  ['Kedy sú Argentínčania zvyknutí večerať?', ['Okolo 21:00 – 22:00 aj neskôr', 'O 17:00', 'O 18:30', 'Večere vôbec nejedia'], 0, 'Reštaurácie sa zapĺňajú až okolo desiatej večer. Ak prídete o šiestej, budete tam možno úplne sami. 🍽️'],
+  ['Koľko vodopádov tvorí slávne Iguazú na hranici Argentíny a Brazílie?', ['Okolo 275', '1', '12', '3 000'], 0, 'Okolo 275 vodopádov vedľa seba. Najväčší sa volá „Diablov chrtan“. 💦'],
+  ['Ktorý vodopád je najvyšší na svete?', ['Salto Ángel vo Venezuele', 'Niagara', 'Iguazú', 'Viktóriine vodopády'], 0, 'Má takmer kilometer – vyše 900 metrov. Voda sa cestou dole často rozpráši na hmlu skôr, než dopadne. 🌫️'],
+  ['Ktorá dvojica krajín má na vlajke slnko s tvárou?', ['Argentína a Uruguaj', 'Brazília a Čile', 'Peru a Bolívia', 'Kolumbia a Ekvádor'], 0, 'Volá sa „Sol de Mayo“ – Májové slnko. Pozri sa, aký má výraz – vyzerá trochu prekvapene. 🌞'],
+  ['Koľko hviezd je na brazílskej vlajke?', ['27', '5', '50', '12'], 0, 'Každá hviezda patrí jednému štátu a hlavnému mestu. Sú rozmiestnené presne ako nočná obloha nad Riom 15. 11. 1889. ✨'],
+];
+
+/* ================= Hádaj vlajku ================= */
+const FLAGS_SA = [['ar', 'Argentína', 'Slnko na vlajke sa volá „Sol de Mayo“ a má tvár.'], ['bo', 'Bolívia', 'Bolívia má dve hlavné mestá – Sucre a La Paz.'], ['br', 'Brazília', 'Na vlajke je 27 hviezd a nápis „Ordem e Progresso“ – Poriadok a pokrok.'],
+  ['cl', 'Čile', 'Vlajka je veľmi podobná vlajke amerického štátu Texas.'], ['co', 'Kolumbia', 'Kolumbia, Ekvádor a Venezuela majú podobné farby – kedysi tvorili jednu krajinu.'], ['ec', 'Ekvádor', 'Na erbe je kondor a sopka Chimborazo.'],
+  ['gy', 'Guyana', 'Vlajka sa volá „Zlatá šípka“.'], ['py', 'Paraguaj', 'Paraguajská vlajka má z každej strany iný erb – jedna z mála na svete!'], ['pe', 'Peru', 'Podľa legendy farby inšpirovali plameniaky.'],
+  ['sr', 'Surinam', 'V Surinam sa hovorí po holandsky.'], ['uy', 'Uruguaj', 'Deväť pruhov a tiež Májové slnko s tvárou.'], ['ve', 'Venezuela', 'Vo Venezuele je najvyšší vodopád sveta, Salto Ángel.']];
+const FLAGS_W = [['sk', 'Slovensko'], ['cz', 'Česko'], ['at', 'Rakúsko'], ['de', 'Nemecko'], ['fr', 'Francúzsko'], ['it', 'Taliansko'], ['es', 'Španielsko'], ['pt', 'Portugalsko'], ['gb', 'Spojené kráľovstvo'], ['ie', 'Írsko'],
+  ['nl', 'Holandsko'], ['be', 'Belgicko'], ['ch', 'Švajčiarsko'], ['pl', 'Poľsko'], ['hu', 'Maďarsko'], ['hr', 'Chorvátsko'], ['si', 'Slovinsko'], ['gr', 'Grécko'], ['se', 'Švédsko'], ['no', 'Nórsko'],
+  ['fi', 'Fínsko'], ['dk', 'Dánsko'], ['is', 'Island'], ['ua', 'Ukrajina'], ['tr', 'Turecko'], ['us', 'USA'], ['ca', 'Kanada'], ['mx', 'Mexiko'], ['cu', 'Kuba'], ['jm', 'Jamajka'],
+  ['jp', 'Japonsko'], ['cn', 'Čína'], ['kr', 'Južná Kórea'], ['in', 'India'], ['th', 'Thajsko'], ['au', 'Austrália'], ['nz', 'Nový Zéland'], ['za', 'Južná Afrika'], ['eg', 'Egypt'], ['ma', 'Maroko']];
+const flagUrl = c => `https://flagcdn.com/w320/${c}.png`;
+const flagEmoji = c => c.toUpperCase().replace(/./g, ch => String.fromCodePoint(127397 + ch.charCodeAt(0)));
+function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+/* stav hier */
+function newKviz() { S.kq = { list: shuffle(KVIZ.map((_, i) => i)).slice(0, 10), i: 0, ok: 0, ans: null, order: null }; }
+function newVlajky(mode) {
+  const pool = mode === 'svet' ? FLAGS_SA.concat(FLAGS_W) : FLAGS_SA;
+  S.vq = { mode, list: shuffle(pool).slice(0, 10), i: 0, ok: 0, ans: null, streak: 0, opts: null };
+}
+function vKviz() {
+  if (!S.kq) newKviz(); const q = S.kq; const best = LS.get('kvizBest', 0);
+  if (q.i >= q.list.length) {
+    if (q.ok > best) LS.set('kvizBest', q.ok);
+    const msg = q.ok === 10 ? 'Dokonalé! Si expertka na Južnú Ameriku! 🏆' : q.ok >= 7 ? 'Super! Skoro všetko! 🌟' : q.ok >= 4 ? 'Dobré! Na ceste sa dozvieš ešte viac. 😎' : 'Nevadí – teraz už vieš kopu nových vecí! 💪';
+    return `<h2>🧠 Kvíz</h2><div class="card hero"><div class="big">${q.ok} / 10</div><p>${msg}</p><p class="muted">Najlepšie skóre: ${Math.max(best, q.ok)} / 10</p>
+      <div class="btns" style="grid-template-columns:1fr"><button class="btn pri" id="kNew">Nové kolo (iné otázky)</button></div></div>`;
+  }
+  const [txt, opts, corr, fact] = KVIZ[q.list[q.i]];
+  if (!q.order) q.order = shuffle(opts.map((_, i) => i));
+  return `<h2>🧠 Kvíz o Južnej Amerike</h2>
+    <div class="row muted" style="margin-bottom:6px"><span>Otázka ${q.i + 1} / 10</span><span>✅ ${q.ok} · rekord ${best}</span></div>
+    <div class="bar"><i style="width:${q.i * 10}%"></i></div>
+    <div class="card" style="margin-top:12px"><h3 class="qtext">${nb(txt)}</h3>
+      <div class="answers">${q.order.map(i => { const cls = q.ans === null ? '' : i === corr ? 'right' : i === q.ans ? 'wrong' : 'dim';
+        return `<button class="ans ${cls}" data-ans="${i}" ${q.ans !== null ? 'disabled' : ''}>${esc(opts[i])}</button>`; }).join('')}</div>
+      ${q.ans !== null ? `<div class="fact ${q.ans === corr ? 'ok' : ''}"><b>${q.ans === corr ? ['Správne! 🎉', 'Presne tak! 🙌', 'Bingo! ✨'][q.i % 3] : 'Tesne vedľa! 🙈'}</b><p class="j">${nb(fact)}</p></div>
+        <div class="btns" style="grid-template-columns:1fr"><button class="btn pri" id="kNext">${q.i === 9 ? 'Výsledok' : 'Ďalšia otázka →'}</button></div>` : ''}</div>`;
+}
+function vVlajky() {
+  if (!S.vq) return `<h2>🏁 Hádaj vlajku</h2><div class="card"><p class="j">Uhádneš, ktorej krajine patrí vlajka? Za správnu odpoveď bod, za sériu správnych odpovedí bonus!</p>
+    <div class="btns" style="grid-template-columns:1fr"><button class="btn pri" data-vmode="sa">🌎 Južná Amerika (12 krajín)</button><button class="btn" data-vmode="svet">🌍 Celý svet (52 krajín)</button></div>
+    <p class="muted center" style="margin-top:8px">Rekord: Južná Amerika ${LS.get('vlBest.sa', 0)} · svet ${LS.get('vlBest.svet', 0)}</p></div>`;
+  const q = S.vq; const key = 'vlBest.' + q.mode; const best = LS.get(key, 0);
+  if (q.i >= q.list.length) {
+    if (q.ok > best) LS.set(key, q.ok);
+    return `<h2>🏁 Hádaj vlajku</h2><div class="card hero"><div class="big">${q.ok} bodov</div><p>${q.ok >= 12 ? 'Vlajková majsterka! 🏆' : q.ok >= 8 ? 'Výborne! 🌟' : 'Skús to ešte raz! 💪'}</p>
+      <p class="muted">Rekord: ${Math.max(best, q.ok)}</p><div class="btns"><button class="btn pri" data-vmode="${q.mode}">Hrať znova</button><button class="btn" id="vBack">Iný režim</button></div></div>`;
+  }
+  const [code, name, fact] = q.list[q.i]; const pool = q.mode === 'svet' ? FLAGS_SA.concat(FLAGS_W) : FLAGS_SA;
+  if (!q.opts) q.opts = shuffle([q.list[q.i]].concat(shuffle(pool.filter(x => x[0] !== code)).slice(0, 3)));
+  return `<h2>🏁 Hádaj vlajku</h2>
+    <div class="row muted" style="margin-bottom:6px"><span>${q.i + 1} / 10</span><span>⭐ ${q.ok}${q.streak >= 3 ? ` · 🔥 séria ${q.streak}` : ''}</span></div>
+    <div class="card"><div class="flagbox"><img src="${flagUrl(code)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'femoji',textContent:'${flagEmoji(code)}'}))"></div>
+      <div class="answers">${q.opts.map(o => { const cls = q.ans === null ? '' : o[0] === code ? 'right' : o[0] === q.ans ? 'wrong' : 'dim';
+        return `<button class="ans ${cls}" data-flag="${o[0]}" ${q.ans !== null ? 'disabled' : ''}>${esc(o[1])}</button>`; }).join('')}</div>
+      ${q.ans !== null ? `<div class="fact ${q.ans === code ? 'ok' : ''}"><b>${q.ans === code ? (q.streak >= 3 ? `Správne! 🔥 Séria ${q.streak} – bonus +1` : 'Správne! 🎉') : `Toto je ${esc(name)} 🙈`}</b>${fact ? `<p class="j">${nb(fact)}</p>` : ''}</div>
+        <div class="btns" style="grid-template-columns:1fr"><button class="btn pri" id="vNext">${q.i === 9 ? 'Výsledok' : 'Ďalšia vlajka →'}</button></div>` : ''}</div>`;
+}
+
 /* --- Viac --- */
 function vViac() {
-  const subs = { doklady: vDoklady, pocasie: vPocasie, tipy: vTipy, vydavky: vVydavky, kontakty: vKontakty, meny: vMeny, nastavenia: vNastavenia };
+  const subs = { kviz: vKviz, vlajky: vVlajky, balenie: vBalenie, bingo: vBingo, frazy: vFrazy, nudzove: vNudzove, krajiny: vKrajiny, doklady: vDoklady, pocasie: vPocasie, tipy: vTipy, vydavky: vVydavky, kontakty: vKontakty, meny: vMeny, nastavenia: vNastavenia };
   if (S.sub && subs[S.sub]) return `<button class="btn" data-sub="" style="margin-top:8px">← Späť</button>` + subs[S.sub]();
-  return `<h2>Viac</h2><div class="menu">
-    <button data-sub="doklady"><span>📄</span>Potvrdenia</button><button data-sub="pocasie"><span>🌤️</span>Počasie</button><button data-sub="tipy"><span>⭐</span>Tipy a výlety</button>
-    <button data-sub="vydavky"><span>💳</span>Výdavky</button><button data-sub="meny"><span>💱</span>Kalkulačka mien</button>
-    <button data-sub="kontakty"><span>📞</span>Kontakty</button><button data-sub="nastavenia"><span>⚙️</span>Nastavenia</button></div>
+  return `<h2>Viac</h2><div class="menu m3">
+    <button data-sub="doklady"><span>📄</span>Potvrdenia</button><button data-sub="tipy"><span>⭐</span>Tipy a výlety</button><button data-sub="balenie"><span>🧳</span>Zoznam vecí</button>
+    <button data-sub="bingo"><span>🎯</span>Bingo</button><button data-sub="kviz"><span>🧠</span>Kvíz</button><button data-sub="vlajky"><span>🏁</span>Vlajky</button>
+    <button data-sub="frazy"><span>🗣️</span>Frázy</button><button data-sub="pocasie"><span>🌤️</span>Počasie</button>
+    <button data-sub="vydavky"><span>💳</span>Výdavky</button><button data-sub="meny"><span>💱</span>Kalkulačka</button><button data-sub="krajiny"><span>🌎</span>Krajiny</button>
+    <button data-sub="nudzove"><span>🆘</span>Núdzové</button><button data-sub="kontakty"><span>📞</span>Kontakty</button><button data-sub="nastavenia"><span>⚙️</span>Nastavenia</button></div>
     <div class="card j" style="margin-top:16px"><b>Praktické:</b> Argentína, Uruguaj aj Brazília majú čas UTC−3, teda o&nbsp;4&nbsp;hodiny menej ako Slovensko. Tiesňové čísla: Argentína 911 (polícia) a&nbsp;107 (záchranka), Uruguaj 911, Brazília 190 (polícia) a&nbsp;192 (záchranka).</div>`;
 }
 function vPocasie() {
@@ -565,8 +857,9 @@ function tipCard(t) {
     ? `<div class="planbar"><span>📅 ${fmtD(t.den, true)} · č. ${Number(t.poradie) || 1}</span>
         <span><button class="mini" data-mv="${r}" data-d="-1" ${r ? '' : 'disabled'}>↑</button><button class="mini" data-mv="${r}" data-d="1" ${r ? '' : 'disabled'}>↓</button><button class="mini" data-unplan="${r}" ${r ? '' : 'disabled'}>✕</button></span></div>`
     : `<select class="dayPick" data-plan-tip="${r}" ${r ? '' : 'disabled'}><option value="">📅 Pridať do dňa…</option>${days.map(d => `<option value="${d}">${fmtD(d, true)}</option>`).join('')}</select>`;
-  return `<div class="card tip ${done ? 'isdone' : ''}">${tipPhoto(t)}
-    <div class="tipbody"><div class="row"><h3>${nb(t.tip)}</h3><label class="check"><input type="checkbox" data-tip="${r}" ${done ? 'checked' : ''} ${r ? '' : 'disabled'} title="Hotovo"></label></div>
+  const ti = (D().Tipy || []).indexOf(t);
+  return `<div class="card tip ${done ? 'isdone' : ''}"><div class="tipopen" data-tipi="${ti}">${tipPhoto(t)}</div>
+    <div class="tipbody"><div class="row"><h3 class="tipopen" data-tipi="${ti}">${nb(t.tip)} <span class="more">›</span></h3><label class="check"><input type="checkbox" data-tip="${r}" ${done ? 'checked' : ''} ${r ? '' : 'disabled'} title="Hotovo"></label></div>
     <div class="tags"><span class="tag">${esc(t.kat || 'tip')}</span>${t.deti ? `<span class="tag kid">${stars(t.deti)} pre deti</span>` : ''}${t.cas ? `<span class="tag">⏱ ${esc(t.cas)}</span>` : ''}${t.cena ? `<span class="tag">💶 ${esc(t.cena)}</span>` : ''}</div>
     ${t.popis ? `<p class="j">${nb(t.popis)}</p>` : ''}
     <div class="tipact">${plan}${t.adresa ? `<a class="btn" href="${mapsUrl(t.adresa)}" target="_blank">📍 Mapa</a>` : ''}</div>
@@ -577,9 +870,15 @@ function vTipy() {
   const T = D().Tipy || []; const places = tipPlaces(); const f = S.tipFilter || 'vsetko';
   const real = T.filter(t => !/^príklad/i.test(t.tip || ''));
   const list = T.filter(t => f === 'vsetko' ? true : f === 'deti' ? Number(t.deti) >= 3 : f === 'plan' ? !!t.den : (placeKey(t.miesto) || norm(t.miesto)) === f);
+  if (!S.seedRows && !S.seedLoading) { S.seedLoading = true; fetch('tipy.json').then(r => r.json()).then(r => { S.seedRows = r; render(); }).catch(() => {}); }
+  const have = new Set(T.map(t => norm(t.tip)));
+  const fresh = (S.seedRows || []).filter(r => !have.has(norm(r[1]))).length;
   const imp = real.length < 10 ? `<div class="card hl" style="margin-bottom:14px"><h3>✨ Odporúčané tipy na výlety</h3>
-      <p class="j">Pripravil som 78 tipov pre všetky miesta cesty vrátane dní na lodi – vybrané tak, aby bavili aj 11-ročné dievča. Po načítaní sa uložia do tabuľky a&nbsp;uvidia ich všetci.</p>
-      <div class="btns" style="grid-template-columns:1fr"><button class="btn pri" id="tSeed">Načítať odporúčané tipy</button></div></div>` : '';
+      <p class="j">Pripravil som ${S.seedRows ? S.seedRows.length : 'vyše 100'} tipov pre všetky miesta cesty vrátane dní na lodi – vybrané tak, aby bavili aj 11-ročné dievča. Po načítaní sa uložia do tabuľky a&nbsp;uvidia ich všetci.</p>
+      <div class="btns" style="grid-template-columns:1fr"><button class="btn pri" id="tSeed">Načítať odporúčané tipy</button></div></div>`
+    : fresh ? `<div class="card hl" style="margin-bottom:14px"><h3>✨ Pribudlo ${fresh} nových tipov</h3>
+      <p class="j">Vaše doterajšie tipy, plán aj odškrtnuté zostanú nezmenené – nové sa iba pridajú.</p>
+      <div class="btns" style="grid-template-columns:1fr"><button class="btn pri" id="tSeed">Pridať nové tipy</button></div></div>` : '';
   return `<h2>Tipy a výlety</h2>${imp}
     <div class="chips"><button class="chip ${f === 'vsetko' ? 'on' : ''}" data-tf="vsetko">Všetko</button><button class="chip ${f === 'deti' ? 'on' : ''}" data-tf="deti">⭐⭐⭐ Pre deti</button><button class="chip ${f === 'plan' ? 'on' : ''}" data-tf="plan">📅 V pláne</button>
       ${places.map(p => { const k = placeKey(p) || norm(p); return `<button class="chip ${f === k ? 'on' : ''}" data-tf="${esc(k)}">${esc(p.replace(/\s*\(.*\)/, ''))}</button>`; }).join('')}</div>
@@ -589,15 +888,15 @@ function vTipy() {
       <input id="tKat" placeholder="Kategória (pláž, jedlo…)">
       <input id="tTip" class="full" placeholder="Názov tipu"><input id="tPopis" class="full" placeholder="Popis (nepovinné)">
       <button class="btn pri full" id="tAdd">Pridať</button></div></div>
-    <div class="card" style="margin-top:14px"><h3>Fotky offline</h3><p class="muted j">Pred cestou stiahnite fotky do telefónu, aby sa zobrazovali aj bez signálu (napríklad na lodi).</p>
-      <div class="btns" style="grid-template-columns:1fr"><button class="btn" id="tPhotos">⬇️ Stiahnuť fotky do telefónu</button></div></div>`;
+    <div class="card" style="margin-top:14px"><h3>Fotky a popisy offline</h3><p class="muted j">Pred cestou stiahnite fotky a popisy z Wikipédie do telefónu, aby sa zobrazovali aj bez signálu (napríklad na lodi).</p>
+      <div class="btns" style="grid-template-columns:1fr"><button class="btn" id="tPhotos">⬇️ Stiahnuť fotky a popisy do telefónu</button></div></div>`;
 }
 
 /* fotky z Wikipédie (posiela sa iba názov článku / miesta)
    Hromadne: 1 požiadavka na ~40 článkov (Wikipédia neblokuje), chýbajúce sa dohľadajú vyhľadávaním po jednom. */
 const WIKI_API = l => `https://${l}.wikipedia.org/w/api.php?format=json&origin=*&formatversion=2`;
-function thumbOf(w) { const c = LS.get('img3.' + w, null); return c ? c.u : null; }
-function thumbFresh(w) { const c = LS.get('img3.' + w, null); return c && (c.u || Date.now() - c.t < 2 * 864e5); }
+function thumbOf(w) { const c = LS.get('img4.' + w, null); return c ? c.u : null; }
+function thumbFresh(w) { const c = LS.get('img4.' + w, null); return c && (c.u || Date.now() - c.t < 864e5); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function wikiSearch(lang, q) {
   const j = await (await fetch(`${WIKI_API(lang)}&action=query&generator=search&gsrlimit=1&gsrsearch=${encodeURIComponent(q)}&prop=pageimages&piprop=thumbnail&pithumbsize=640`)).json();
@@ -621,15 +920,25 @@ async function loadThumbs(items) {          // items: [{w, q}]
     }
   }
   for (const x of todo) {
-    let u = found[x.w] || '';
-    if (!u && x.q) {   // náhradné hľadanie podľa názvu tipu a miesta
-      try { u = await wikiSearch(x.w.split(':')[0], x.q); if (!u) u = await wikiSearch('en', x.q); } catch (e) { continue; }
-      await sleep(120);
+    let u = found[x.w] || '', ok = true;
+    if (!u) {   // náhradné hľadanie podľa miestneho názvu / adresy a názvu článku, vo viacerých jazykoch
+      const lang = x.w.split(':')[0]; const langs = [...new Set([lang, x.loc, 'en'].filter(Boolean))];
+      const qs = [...new Set(x.qs.filter(Boolean))];
+      search: for (const q of qs) for (const l of langs) {
+        try { u = await wikiSearch(l, q); } catch (e) { ok = false; break search; }
+        await sleep(100); if (u) break search;
+      }
     }
-    LS.set('img3.' + x.w, { u, t: Date.now() });
+    if (ok) LS.set('img4.' + x.w, { u, t: Date.now() });
   }
 }
-function tipThumbItems() { return (D().Tipy || []).filter(t => t.foto).map(t => ({ w: t.foto, q: `${t.tip} ${String(t.miesto).replace(/\s*\(.*\)/, '')}`.replace(/[–—]/g, ' ') })); }
+const LOC_LANG = { 'buenos aires': 'es', montevideo: 'es', 'punta del este': 'es', brasilia: 'pt', buzios: 'pt', salvador: 'pt', maceio: 'pt', 'rio de janeiro': 'pt' };
+function tipThumbItems() {
+  return (D().Tipy || []).filter(t => t.foto).map(t => {
+    const place = String(t.miesto).replace(/\s*\(.*\)/, ''); const title = t.foto.split(':').slice(1).join(':').replace(/_/g, ' ').replace(/\s*\(.*\)/, '');
+    return { w: t.foto, loc: LOC_LANG[placeKey(t.miesto)], qs: [t.adresa, `${title} ${place}`, title] };
+  });
+}
 function setImg(el, u) {
   if (!u || el.querySelector('img')) return;
   const icon = el.innerHTML; const img = document.createElement('img');
@@ -650,8 +959,66 @@ async function cachePhotos() {
   const urls = [...new Set(tipThumbItems().map(x => thumbOf(x.w)).filter(Boolean))]; let n = 0;
   toast('Sťahujem fotky…');
   for (const u of urls) { try { await fetch(u, { mode: 'no-cors' }); n++; } catch (e) {} }
+  toast('Sťahujem popisy…'); for (const t of (D().Tipy || []).filter(t => t.foto)) { await wikiInfo(t); await sleep(80); }
   const miss = new Set(tipThumbItems().filter(x => !thumbOf(x.w)).map(x => x.w)).size;
   toast(`Uložených ${n} fotiek${miss ? ` · bez fotky ${miss}` : ''}`); render();
+}
+
+
+/* --- detail tipu s textom z Wikipédie (sk → cs → pôvodný jazyk → en) --- */
+async function wjson(lang, params) { return (await fetch(`${WIKI_API(lang)}&${params}`)).json(); }
+async function wikiInfo(t) {
+  const key = 'info1.' + t.foto; const c = LS.get(key, null);
+  if (c && (c.text || Date.now() - c.t < 864e5)) return c;
+  if (!navigator.onLine) return c;
+  const lang = t.foto.split(':')[0]; let title = t.foto.split(':').slice(1).join(':').replace(/_/g, ' ');
+  try {
+    // 1) overiť článok, prípadne ho dohľadať podľa adresy / názvu
+    let j = await wjson(lang, `action=query&redirects=1&titles=${encodeURIComponent(title)}&prop=langlinks&lllimit=500`);
+    let p = j.query.pages[0]; let srcLang = lang;
+    if (!p || p.missing) {
+      const it = tipThumbItems().find(x => x.w === t.foto) || { qs: [t.adresa, title], loc: null };
+      p = null;
+      for (const q of it.qs.filter(Boolean)) for (const l of [...new Set([lang, it.loc, 'en'].filter(Boolean))]) {
+        if (p) break;
+        const r = await wjson(l, `action=query&generator=search&gsrlimit=1&gsrsearch=${encodeURIComponent(q)}&prop=langlinks&lllimit=500`);
+        if (r.query && r.query.pages && r.query.pages[0]) { p = r.query.pages[0]; srcLang = l; }
+      }
+    }
+    if (!p) { const v = { text: '', t: Date.now() }; LS.set(key, v); return v; }
+    // 2) zvoliť jazyk: slovenčina, čeština, inak pôvodný článok
+    const links = p.langlinks || []; let L = srcLang, T = p.title;
+    for (const want of ['sk', 'cs']) { const ll = links.find(x => x.lang === want); if (ll && srcLang !== want) { L = want; T = ll.title; break; } }
+    const e = await wjson(L, `action=query&redirects=1&prop=extracts&exintro=1&explaintext=1&titles=${encodeURIComponent(T)}`);
+    const pg = e.query.pages[0]; const text = (pg && pg.extract || '').trim();
+    const v = { text, lang: L, title: pg ? pg.title : T, t: Date.now() }; LS.set(key, v); return v;
+  } catch (err) { return c; }
+}
+const LANG_NAME = { sk: 'slovenčina', cs: 'čeština', en: 'angličtina', pt: 'portugalčina', es: 'španielčina' };
+async function openTip(i) {
+  const t = (D().Tipy || [])[i]; if (!t) return;
+  const box = document.createElement('div'); box.className = 'viewer';
+  const days = daysFor(t.miesto); const r = t._row || '';
+  box.innerHTML = `<div class="vhead"><b>${esc(t.tip)}</b><button class="mini" id="vClose">✕</button></div>
+    <div class="vbody tipdetail">${tipPhoto(t)}
+      <div class="tags">${t.miesto ? `<span class="tag">📍 ${esc(String(t.miesto).replace(/\s*\(.*\)/, ''))}</span>` : ''}<span class="tag">${esc(t.kat || 'tip')}</span>${t.deti ? `<span class="tag kid">${stars(t.deti)} pre deti</span>` : ''}${t.cas ? `<span class="tag">⏱ ${esc(t.cas)}</span>` : ''}${t.cena ? `<span class="tag">💶 ${esc(t.cena)}</span>` : ''}</div>
+      ${t.popis ? `<p class="j">${nb(t.popis)}</p>` : ''}
+      <div class="card wikibox"><h3>📖 Viac o mieste</h3><div id="wikiText"><p class="muted">Načítavam z Wikipédie…</p></div></div>
+      <div class="btns" style="width:100%">${t.adresa ? `<a class="btn pri" href="${mapsUrl(t.adresa)}" target="_blank">📍 Navigovať</a>` : '<span></span>'}
+        ${t.den ? `<span class="btn">📅 ${fmtD(t.den, true)}</span>` : `<select class="dayPick" data-plan-tip="${r}" ${r ? '' : 'disabled'}><option value="">📅 Pridať do dňa…</option>${days.map(d => `<option value="${d}">${fmtD(d, true)}</option>`).join('')}</select>`}</div>
+    </div>`;
+  document.body.appendChild(box); document.body.style.overflow = 'hidden';
+  const close = () => { box.remove(); document.body.style.overflow = ''; render(); };
+  box.querySelector('#vClose').onclick = close;
+  box.addEventListener('change', e => { if (e.target.dataset.planTip) setTimeout(close, 50); });
+  fillPhotos();
+  const el = box.querySelector('#wikiText');
+  if (!t.foto) { el.innerHTML = '<p class="muted">K tomuto tipu nie je priradený článok.</p>'; return; }
+  const w = await wikiInfo(t);
+  if (!w || !w.text) { el.innerHTML = `<p class="muted">${navigator.onLine ? 'Na Wikipédii sa k tomuto miestu nenašiel popis.' : 'Popis nie je uložený v telefóne. Stiahnete ho s pripojením cez Tipy → Stiahnuť fotky a popisy.'}</p>`; return; }
+  const paras = w.text.split(/\n+/).filter(x => x.trim()).slice(0, 4);
+  el.innerHTML = paras.map(p => `<p class="j">${nb(p)}</p>`).join('') +
+    `<p class="muted" style="margin-top:8px">Zdroj: Wikipédia (${LANG_NAME[w.lang] || w.lang}) · <a href="https://${w.lang}.wikipedia.org/wiki/${encodeURIComponent(w.title)}" target="_blank">celý článok ↗</a>${w.lang !== 'sk' && w.lang !== 'cs' ? ' · Chrome vie stránku preložiť do slovenčiny' : ''}</p>`;
 }
 
 /* načítanie odporúčaných tipov do tabuľky */
@@ -730,6 +1097,7 @@ function vNastavenia() {
     <button class="btn pri" id="cfgSave">Uložiť</button><button class="btn" id="cfgLogin">Prihlásiť sa</button></div></div>
     ${share ? `<div class="card" style="margin-top:12px"><h3>Odkaz pre rodinu</h3><p class="j muted">Pošlite ho iba spolucestujúcim (napríklad cez WhatsApp). Appka si nastavenia uloží a&nbsp;odkaz z&nbsp;adresy odstráni. Bez prístupu k&nbsp;tabuľke nikto údaje neuvidí.</p>
       <div class="btns"><button class="btn pri" id="cfgCopy" data-link="${esc(share)}">📋 Kopírovať odkaz</button><button class="btn" id="cfgSync">🔄 Synchronizovať</button></div></div>` : ''}
+    <p class="muted center" style="margin-top:12px">Verzia appky ${APP_VER}</p>
     <div class="card" style="margin-top:12px"><div class="row"><h3>Vzhľad</h3><button class="btn" id="themeBtn2">☀️ / 🌙 Prepnúť</button></div><p class="muted j">Prepínač je aj vpravo hore. Pri prvom spustení appka použije nastavenie telefónu.</p></div>
     <div class="card" style="margin-top:12px"><h3>Inštalácia</h3><p class="j">Android (Chrome): menu ⋮ → <b>Pridať na plochu</b> / Inštalovať aplikáciu. iPhone (Safari): tlačidlo Zdieľať → <b>Pridať na plochu</b>. PC (Chrome/Edge): ikona inštalácie v&nbsp;paneli adresy.</p></div>
     <div class="card" style="margin-top:12px"><h3>Súkromie</h3><p class="j muted">Údaje sú uložené v&nbsp;tabuľke vo vašom Google Disku a&nbsp;kópia pre offline režim je iba v&nbsp;tomto zariadení. Počasie sa sťahuje z&nbsp;Open-Meteo (odosiela sa iba poloha mesta), kurzy ECB z&nbsp;frankfurter.dev a&nbsp;kurzy NBS sťahuje priamo vaša Google tabuľka z&nbsp;nbs.sk.</p>
@@ -767,10 +1135,28 @@ document.addEventListener('click', e => {
   const id = e.target.id;
   if (e.target.closest('#themeBtn') || e.target.closest('#themeBtn2')) return toggleTheme();
   const op = e.target.closest('[data-open]'); if (op) return openDoc(op.dataset.open);
+  const tio = e.target.closest('.tipopen'); if (tio && !e.target.closest('.mini, a, button, select, input')) return openTip(Number(tio.dataset.tipi));
   const dd = e.target.closest('[data-kind="doc"]'); if (dd) return deleteDoc(dd.dataset.del);
   const ul = e.target.closest('[data-unlink]');
   if (ul && ul.dataset.unlink) { const r = Number(ul.dataset.unlink); S.data.Dokumenty = D().Dokumenty.filter(x => x._row !== r); queue({ m: 'clear', range: `Dokumenty!A${r}:E${r}` }); render(); return; }
   if (e.target.id === 'docAuto') return autoLink();
+  if (e.target.id === 'pAdd') { const v = $('#pVec').value.trim(); if (!v) return toast('Napíšte, čo pribaliť'); const row = [v, $('#pKat').value, 'nie', $('#pKto').value.trim()]; (S.data.Balenie = S.data.Balenie || []).push({ vec: row[0], kat: row[1], zbalene: 'nie', kto: row[3], _row: S.demo ? 9000 + S.data.Balenie.length : null }); queue({ m: 'append', sheet: 'Balenie', values: [row] }); render(); toast('Pridané'); return; }
+  const at = e.target.closest('[data-addtip]'); if (at) { const row = [at.dataset.addtip, at.dataset.kat, 'nie', '']; (S.data.Balenie = S.data.Balenie || []).push({ vec: row[0], kat: row[1], zbalene: 'nie', kto: '', _row: S.demo ? 9000 + S.data.Balenie.length : null }); queue({ m: 'append', sheet: 'Balenie', values: [row] }); render(); return; }
+  const up = e.target.closest('[data-unpack]'); if (up && up.dataset.unpack) { const r = Number(up.dataset.unpack); const it = S.data.Balenie.find(x => x._row === r); if (!it || !confirm(`Vymazať „${it.vec}“ zo zoznamu?`)) return; S.data.Balenie = S.data.Balenie.filter(x => x._row !== r); queue({ m: 'clear', range: `Balenie!A${r}:D${r}` }); render(); return; }
+  const bg = e.target.closest('[data-bingo]'); if (bg && bg.dataset.bingo !== 'FREE') { const id = bg.dataset.bingo; const ex = (D().Bingo || []).find(x => x.id === id);
+    if (ex) { if (!confirm('Zrušiť splnenú úlohu?')) return; S.data.Bingo = D().Bingo.filter(x => x !== ex); if (ex._row) queue({ m: 'clear', range: `Bingo!A${ex._row}:B${ex._row}` }); }
+    else { (S.data.Bingo = S.data.Bingo || []).push({ id, datum: todayISO(), _row: null }); queue({ m: 'append', sheet: 'Bingo', values: [[id, todayISO()]] }); toast('🎉 Splnené! +10 bodov'); }
+    render(); return; }
+  const an = e.target.closest('[data-ans]'); if (an && S.kq && S.kq.ans === null) { S.kq.ans = Number(an.dataset.ans); if (S.kq.ans === KVIZ[S.kq.list[S.kq.i]][2]) S.kq.ok++; render(); return; }
+  if (e.target.id === 'kNext') { S.kq.i++; S.kq.ans = null; S.kq.order = null; render(); scrollTo(0, 0); return; }
+  if (e.target.id === 'kNew') { newKviz(); render(); return; }
+  const vm = e.target.closest('[data-vmode]'); if (vm) { newVlajky(vm.dataset.vmode); render(); return; }
+  if (e.target.id === 'vBack') { S.vq = null; render(); return; }
+  const fl = e.target.closest('[data-flag]'); if (fl && S.vq && S.vq.ans === null) { const q = S.vq; q.ans = fl.dataset.flag; if (q.ans === q.list[q.i][0]) { q.streak++; q.ok += 1 + (q.streak >= 3 ? 1 : 0); } else q.streak = 0; render(); return; }
+  if (e.target.id === 'vNext') { S.vq.i++; S.vq.ans = null; S.vq.opts = null; render(); scrollTo(0, 0); return; }
+  const fr = e.target.closest('[data-fr]'); if (fr) { S.frLang = fr.dataset.fr; render(); return; }
+  const say = e.target.closest('[data-say]'); if (say) return speak(say.dataset.say, say.dataset.lang);
+  if (e.target.id === 'insSave') { LS.set('poistenie', { nazov: $('#insN').value.trim(), tel: $('#insT').value.trim(), cislo: $('#insC').value.trim() }); render(); toast('Uložené v tomto telefóne'); return; }
   if (e.target.id === 'docAll') { (async () => { if (!S.docs.length) return; toast('Ukladám potvrdenia do telefónu…'); let n = 0; for (const d of S.docs) { try { await docBlob(d); n++; } catch (x) {} } fillDocMarks(); toast(`V telefóne je ${n} z ${S.docs.length} potvrdení`); })(); return; }
   if (e.target.closest('#syncBtn')) { if (!S.cfg.clientId || !S.cfg.sheetId) { S.tab = 'viac'; S.sub = 'nastavenia'; render(); } else sync(); return; }
   if (id === 'emptyLogin' || id === 'cfgLogin') return login(!LS.get('authed', false));
@@ -820,6 +1206,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'docUp' && t.files.length) { uploadDocs([...t.files]); return; }
+  if (t.dataset.pack) { const r = Number(t.dataset.pack), v = t.checked ? 'áno' : 'nie'; const it = S.data.Balenie.find(x => x._row === r); if (it) it.zbalene = v; queue({ m: 'update', range: `Balenie!C${r}`, values: [[v]] }); render(); return; }
   if (t.dataset.link && t.value) { const [d, ...p] = t.value.split('|'); linkDoc(t.dataset.link, d, p.join('|')); render(); toast('Priradené k ' + fmtD(d)); return; }
   if (t.dataset.planTip && t.value) {
     const tip = S.data.Tipy.find(x => x._row === Number(t.dataset.planTip)); if (!tip) return;
