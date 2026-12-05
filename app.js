@@ -7,7 +7,7 @@ const TZ = 'America/Sao_Paulo';            // AR, UY, BR = UTC−3
 // Disk: čítanie a nahrávanie potvrdení v priečinku cesty (appka pracuje iba s priečinkom, v ktorom je tabuľka)
 const SCOPE = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive';
 const SCOPE_VER = 2;
-const APP_VER = '1.16 · 1. 12. 2026';
+const APP_VER = '1.18 · 5. 12. 2026';
 const API = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('cesta.' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
@@ -36,7 +36,7 @@ const PLACES = {
   'buzios': [-22.7469,-41.8817], 'salvador': [-12.9777,-38.5016], 'maceio': [-9.6658,-35.7353],
   'rio de janeiro': [-22.9068,-43.1729], 'msc virtuosa': null
 };
-const ICON = { let:'✈️', trajekt:'⛴️', 'loď':'🚢', lod:'🚢', auto:'🚗', autobus:'🚌', pobyt:'🏨', more:'🌊', 'prístav':'⚓', nalodenie:'🚢', vylodenie:'🚢' };
+const ICON = { let:'✈️', trajekt:'⛴️', 'loď':'🚢', lod:'🚢', auto:'🚗', autobus:'🚌', vlak:'🚆', taxi:'🚕', 'výlet':'⭐', vylet:'⭐', jedlo:'🍽️', 'iné':'📌', ine:'📌', pobyt:'🏨', more:'🌊', 'prístav':'⚓', nalodenie:'🚢', vylodenie:'🚢' };
 const CUR = ['EUR','USD','ARS','UYU','BRL'];
 
 /* ---------- stav ---------- */
@@ -223,8 +223,10 @@ function allItems() {
     odkial: c.pristav, kam: '', popis: c.plan || (norm(c.typ) === 'more' ? 'Plavba · deň na mori' : norm(c.typ) === 'vylodenie' ? 'Vylodenie z MSC Virtuosa' : 'Zastávka lode MSC Virtuosa'),
     pozn: c.casy || '' }));
   const base = (D().Itinerar || []).map((r, i) => ({ ...r, _o: i }));
-  extra.forEach(x => { x._o = x.typ === 'loď' ? -1 : 9999; });   // vylodenie na začiatok dňa, zastávky na koniec
-  return base.concat(extra).sort((a, b) => a.datum < b.datum ? -1 : a.datum > b.datum ? 1 : a._o - b._o);
+  // čas v rámci dňa: položka bez času sa drží za predchádzajúcou položkou toho dňa
+  const last = {}; base.forEach(r => { r._t = r.cas ? String(r.cas).slice(0, 5) : (last[r.datum] || '00:00'); last[r.datum] = r._t; });
+  extra.forEach(x => { x._o = x.typ === 'loď' ? -1 : 9999; x._t = x.typ === 'loď' ? '00:00' : '99:99'; });   // vylodenie na začiatok dňa, zastávky na koniec
+  return base.concat(extra).sort((a, b) => a.datum < b.datum ? -1 : a.datum > b.datum ? 1 : a._t < b._t ? -1 : a._t > b._t ? 1 : a._o - b._o);
 }
 
 /* ---------- počasie (Open-Meteo, posiela sa iba poloha mesta) ---------- */
@@ -458,7 +460,7 @@ function itemCard(r, extra = '') {
   const route = r.kam ? `${nb(r.odkial)} → ${nb(r.kam)}` : nb(r.odkial);
   return `<div class="card item"><div class="ic">${ic}</div>
     <div><h3>${route}</h3><div class="j">${nb(r.popis)}</div>${r.pozn ? `<div class="muted j">${nb(r.pozn)}</div>` : ''}${docPicker(r)}${extra}</div>
-    <div class="tm">${esc(r.cas || '')}</div></div>`;
+    <div class="tm">${esc(r.cas || '')}${r._row && S.tab === 'itinerar' ? `<button class="mini edit" data-edit="${r._row}" title="Upraviť">✏️</button>` : ''}</div></div>`;
 }
 
 function vPrehlad() {
@@ -494,9 +496,11 @@ function vItinerar() {
   const [a] = tripRange(); const t = todayISO(); const days = {};
   it.forEach(r => (days[r.datum] = days[r.datum] || []).push(r));
   (D().Tipy || []).forEach(t => { if (t.den && !days[t.den]) days[t.den] = []; });
-  return '<h2>Itinerár</h2>' + Object.keys(days).sort().map(d => `<div class="day" ${d === t ? 'id="today"' : ''}>
-    <div class="dayhead ${d === t ? 'today' : ''}"><span>Deň ${diffDays(a, d) + 1}</span><span>${fmtD(d, true)}${d === t ? ' · dnes' : ''}</span></div>
-    ${days[d].map(r => itemCard(r)).join('')}${planBlock(d)}</div>`).join('');
+  const [ra, rb] = tripRange(); if (ra) for (let d = ra; d <= rb; d = addDays(d, 1)) if (!days[d]) days[d] = [];   // každý deň cesty, aj bez programu
+  const keys = Object.keys(days).sort(); const during = t >= keys[0] && t <= keys[keys.length - 1];
+  return '<h2>Itinerár</h2><div class="btns" style="grid-template-columns:1fr;margin-bottom:12px"><button class="btn pri" data-addday="">➕ Pridať bod do itinerára</button></div>' + keys.map(d => `<div class="day ${d === t ? 'isToday' : during && d < t ? 'past' : ''}" ${d === t ? 'id="today"' : ''}>
+    <div class="dayhead ${d === t ? 'today' : ''}"><span>Deň ${diffDays(a, d) + 1}${d === t ? ' <b class="dnesbadge">DNES</b>' : ''}</span><span>${fmtD(d, true)}${during && d < t ? ' · ✓' : ''}</span></div>
+    ${days[d].map(r => itemCard(r)).join('')}${!days[d].length && !planned(d).length ? `<div class="muted freeday">${stayOn(d) ? '🏨 ' + nb(String(stayOn(d).miesto).replace(/\s*\(.*\)/, '')) + ' – voľný deň' : 'Voľný deň'}</div>` : ''}${planBlock(d)}<button class="addday" data-addday="${d}">➕ Pridať výlet alebo bod</button></div>`).join('') + (during ? '<button class="jumpToday" id="jumpToday">📍 Dnes</button>' : '');
 }
 
 function vPresuny() {
@@ -531,9 +535,9 @@ function stayCard(u, small) {
 function vUbytovanie() { const U = D().Ubytovanie || []; return '<h2>Ubytovanie</h2>' + (U.length ? `<div class="grid two">${U.map(u => stayCard(u)).join('')}</div>` : emptyState()); }
 
 /* ================= Dnes: najbližší presun, UV, doklady ================= */
-const COUNTRY = { 'viedeň': 'EU', 'vieden': 'EU', 'paríž': 'EU', 'pariz': 'EU', 'buenos aires': 'AR', montevideo: 'UY', 'punta del este': 'UY', 'sao paulo': 'BR', brasilia: 'BR', santos: 'BR', buzios: 'BR', salvador: 'BR', maceio: 'BR', 'rio de janeiro': 'BR' };
+const COUNTRY = { bratislava: 'EU', schwechat: 'EU', 'viedeň': 'EU', 'vieden': 'EU', 'paríž': 'EU', 'pariz': 'EU', 'buenos aires': 'AR', montevideo: 'UY', 'punta del este': 'UY', 'sao paulo': 'BR', brasilia: 'BR', santos: 'BR', buzios: 'BR', salvador: 'BR', maceio: 'BR', 'rio de janeiro': 'BR' };
 const countryOf = x => { const n = norm(x); const k = Object.keys(COUNTRY).find(c => n.includes(norm(c))); return k ? COUNTRY[k] : ''; };
-const TRANSFER = new Set(['let', 'trajekt', 'auto', 'autobus', 'loď', 'lod']);
+const TRANSFER = new Set(['let', 'trajekt', 'auto', 'autobus', 'loď', 'lod', 'vlak', 'taxi']);
 function itemTime(r) { const off = countryOf(r.odkial) === 'EU' ? '+01:00' : '-03:00'; return new Date(`${r.datum}T${(r.cas || '00:00').slice(0, 5)}:00${off}`); }
 function fmtLeft(ms) {
   if (ms < 0) return 'práve teraz'; const m = Math.round(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mi = m % 60;
@@ -546,7 +550,7 @@ function nextTransfer() {
 function vDnes() {
   const r = nextTransfer(); if (!r) return '';
   const typ = norm(r.typ), intl = countryOf(r.odkial) && countryOf(r.kam) && countryOf(r.odkial) !== countryOf(r.kam);
-  const lead = typ === 'let' ? (intl ? 180 : 120) : typ === 'trajekt' ? 120 : typ === 'auto' ? 15 : typ === 'autobus' ? 20 : 0;
+  const lead = typ === 'let' ? (intl ? 180 : 120) : typ === 'trajekt' ? 120 : typ === 'auto' ? 15 : typ === 'autobus' ? 15 : typ === 'vlak' ? 15 : 0;
   const t = itemTime(r); const be = new Date(t.getTime() - lead * 60000);
   const hm = d => new Intl.DateTimeFormat('sk-SK', { timeZone: countryOf(r.odkial) === 'EU' ? 'Europe/Vienna' : TZ, hour: '2-digit', minute: '2-digit' }).format(d);
   const tip = typ === 'let' ? `Byť na letisku najneskôr o ${hm(be)} (${intl ? '3 h – medzinárodný let' : '2 h – vnútroštátny let'}).` : typ === 'trajekt' ? `Byť v prístave o ${hm(be)} (2 h pred odchodom).` : lead ? `Pripraviť sa o ${hm(be)}.` : '';
@@ -812,6 +816,60 @@ function vVlajky() {
         return `<button class="ans ${cls}" data-flag="${o[0]}" ${q.ans !== null ? 'disabled' : ''}>${esc(o[1])}</button>`; }).join('')}</div>
       ${q.ans !== null ? `<div class="fact ${q.ans === code ? 'ok' : ''}"><b>${q.ans === code ? (q.streak >= 3 ? `Správne! 🔥 Séria ${q.streak} – bonus +1` : 'Správne! 🎉') : `Toto je ${esc(name)} 🙈`}</b>${fact ? `<p class="j">${nb(fact)}</p>` : ''}</div>
         <div class="btns" style="grid-template-columns:1fr"><button class="btn pri" id="vNext">${q.i === 9 ? 'Výsledok' : 'Ďalšia vlajka →'}</button></div>` : ''}</div>`;
+}
+
+
+/* ================= pridanie / úprava bodu itinerára ================= */
+const ITYPES = [['výlet', '⭐ Výlet / program'], ['autobus', '🚌 Autobus'], ['vlak', '🚆 Vlak'], ['taxi', '🚕 Taxi / transfer'], ['let', '✈️ Let'], ['trajekt', '⛴️ Trajekt'], ['auto', '🚗 Auto'], ['loď', '🚢 Loď'], ['jedlo', '🍽️ Jedlo / reštaurácia'], ['pobyt', '🏨 Ubytovanie'], ['iné', '📌 Iné']];
+function placesOn(d) {
+  const set = new Set();
+  (D().Ubytovanie || []).forEach(u => { if (u.od <= d && d <= u.do) set.add(u.miesto); });
+  (D().Plavba || []).forEach(p => { if (p.datum === d) set.add(p.pristav); });
+  (D().Itinerar || []).forEach(r => { if (r.datum === d) { if (r.odkial) set.add(r.odkial); if (r.kam) set.add(r.kam); } });
+  return [...set];
+}
+function openItem(datum, row) {
+  const r = row ? (D().Itinerar || []).find(x => x._row === row) : null;
+  const d = r ? r.datum : datum || todayISO();
+  const keys = placesOn(d).map(p => placeKey(p) || norm(p));
+  const tips = d ? (D().Tipy || []).filter(t => !t.den && keys.includes(placeKey(t.miesto) || norm(t.miesto))).slice(0, 30) : [];
+  const box = document.createElement('div'); box.className = 'viewer';
+  box.innerHTML = `<div class="vhead"><b>${r ? 'Upraviť bod' : 'Pridať do itinerára'}</b><button class="mini" id="vClose">✕</button></div>
+    <div class="vbody" style="align-items:stretch;max-width:640px;margin:0 auto;width:100%">
+      <div class="card"><div class="form">
+        <label class="muted">Dátum</label><label class="muted">Čas (nepovinné)</label>
+        <input id="iD" type="date" value="${esc(d)}"><input id="iC" type="time" value="${esc(r ? String(r.cas).slice(0, 5) : '')}">
+        <label class="muted full">Typ</label>
+        <select id="iT" class="full">${ITYPES.map(([v, l]) => `<option value="${v}" ${r && norm(r.typ) === norm(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <input id="iO" class="full" placeholder="Miesto / odkiaľ (napr. Bratislava – AS Nivy)" value="${esc(r ? r.odkial : '')}">
+        <input id="iK" class="full" placeholder="Kam (nepovinné, pri presune)" value="${esc(r ? r.kam : '')}">
+        <input id="iP" class="full" placeholder="Názov (napr. FlixBus 901, Výlet do Tigre)" value="${esc(r ? r.popis : '')}">
+        <textarea id="iN" class="full" rows="3" placeholder="Poznámka (adresa, rezervácia, čo nezabudnúť…)">${esc(r ? r.pozn : '')}</textarea>
+        <button class="btn pri full" id="iSave">${r ? 'Uložiť zmeny' : 'Pridať do itinerára'}</button>
+        ${r ? '<button class="btn full" id="iDel">🗑 Vymazať tento bod</button>' : ''}</div></div>
+      ${!r && tips.length ? `<div class="card"><h3>⭐ Alebo vyberte z tipov pre ${fmtD(d, true)}</h3><p class="muted">Ťuknutím pridáte tip do plánu dňa.</p>
+        ${tips.map(t => `<div class="packrow"><div><b>${nb(t.tip)}</b><div class="muted">${esc(String(t.miesto).replace(/\s*\(.*\)/, ''))}${t.cas ? ' · ⏱ ' + esc(t.cas) : ''}${t.deti ? ' · ' + stars(t.deti) : ''}</div></div>
+          <button class="btn" data-tipadd="${(D().Tipy || []).indexOf(t)}" ${t._row ? '' : 'disabled'}>＋</button></div>`).join('')}</div>` : ''}
+    </div>`;
+  document.body.appendChild(box); document.body.style.overflow = 'hidden';
+  const close = () => { box.remove(); document.body.style.overflow = ''; render(); };
+  box.querySelector('#vClose').onclick = close;
+  box.addEventListener('click', e => {
+    const ta = e.target.closest('[data-tipadd]');
+    if (ta) { const t = D().Tipy[Number(ta.dataset.tipadd)]; const dd = box.querySelector('#iD').value || d; setPlan(t, dd, planned(dd).length + 1); toast('Pridané do plánu · ' + fmtD(dd, true)); ta.closest('.packrow').remove(); return; }
+    if (e.target.id === 'iSave') {
+      const v = { datum: box.querySelector('#iD').value, cas: box.querySelector('#iC').value, typ: box.querySelector('#iT').value, odkial: box.querySelector('#iO').value.trim(), kam: box.querySelector('#iK').value.trim(), popis: box.querySelector('#iP').value.trim(), pozn: box.querySelector('#iN').value.trim() };
+      if (!v.datum || !(v.popis || v.odkial)) return toast('Vyplňte dátum a názov alebo miesto');
+      const vals = [[v.datum, v.cas, v.typ, v.odkial, v.kam, v.popis, v.pozn]];
+      if (r) { Object.assign(r, v); queue({ m: 'update', range: `Itinerar!A${r._row}:G${r._row}`, values: vals }); toast('Uložené'); }
+      else { (S.data.Itinerar = S.data.Itinerar || []).push(Object.assign({ _row: S.demo ? 7000 + S.data.Itinerar.length : null }, v)); queue({ m: 'append', sheet: 'Itinerar', values: vals }); toast('Pridané do itinerára'); }
+      close(); return;
+    }
+    if (e.target.id === 'iDel' && r) {
+      if (!confirm(`Vymazať „${r.popis || r.odkial}“ (${fmtD(r.datum)}) z itinerára?`)) return;
+      S.data.Itinerar = D().Itinerar.filter(x => x !== r); queue({ m: 'clear', range: `Itinerar!A${r._row}:G${r._row}` }); toast('Vymazané'); close();
+    }
+  });
 }
 
 /* --- Viac --- */
@@ -1125,7 +1183,11 @@ function render() {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === S.tab));
   fillWeather(); fillPhotos(); fillDocMarks();
   if (S.tab === 'viac' && S.sub === 'meny') calcMeny();
-  if (S.tab === 'itinerar') { const t = $('#today'); if (t) t.scrollIntoView({ block: 'start' }); }
+  if (S.tab === 'itinerar') {
+    const t = $('#today'), j = $('#jumpToday');
+    if (t) { t.scrollIntoView({ block: 'start' });
+      if (j && 'IntersectionObserver' in window) { const io = new IntersectionObserver(es => es.forEach(x => j.classList.toggle('show', !x.isIntersecting))); io.observe(t); } }
+  }
 }
 
 document.addEventListener('click', e => {
@@ -1134,6 +1196,9 @@ document.addEventListener('click', e => {
   const go = e.target.closest('[data-go]'); if (go) { S.tab = 'viac'; S.sub = go.dataset.go; render(); return; }
   const id = e.target.id;
   if (e.target.closest('#themeBtn') || e.target.closest('#themeBtn2')) return toggleTheme();
+  const ad = e.target.closest('[data-addday]'); if (ad) return openItem(ad.dataset.addday || '', null);
+  const ed = e.target.closest('[data-edit]'); if (ed && ed.dataset.edit) return openItem('', Number(ed.dataset.edit));
+  if (e.target.closest('#jumpToday')) { const t = $('#today'); if (t) t.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
   const op = e.target.closest('[data-open]'); if (op) return openDoc(op.dataset.open);
   const tio = e.target.closest('.tipopen'); if (tio && !e.target.closest('.mini, a, button, select, input')) return openTip(Number(tio.dataset.tipi));
   const dd = e.target.closest('[data-kind="doc"]'); if (dd) return deleteDoc(dd.dataset.del);
