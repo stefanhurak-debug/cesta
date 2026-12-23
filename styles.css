@@ -213,3 +213,21 @@ textarea{resize:vertical}
 .dlw .dl{border-radius:99px 0 0 99px;border-right:none;min-width:0}
 .dlw .dlx{font-size:12px;padding:5px 10px;border-radius:0 99px 99px 0;border:1px solid var(--acc);border-left:1px dashed var(--line);color:var(--mut);background:transparent;line-height:1;align-self:stretch}
 .dlw .dlx:active{color:var(--acc);background:rgba(255,200,80,.12)}
+
+.whotabs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:4px 0 12px}
+.whotabs button{padding:9px 4px;border-radius:12px;border:1px solid var(--line);background:var(--bg2);color:var(--tx);font-size:13px;font-weight:600}
+.whotabs button.on{background:var(--acc);color:var(--ontx);border-color:var(--acc)}
+.packrow .check{flex:1;min-width:0}
+.packrow .pname{flex:1;min-width:0}
+.others{display:flex;gap:3px;flex:0 0 auto}
+.others i{font-style:normal;font-size:10px;width:18px;height:18px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);color:var(--mut)}
+.others i.on{background:var(--ok,#3fb37f);border-color:transparent;color:#fff}
+.who3{display:flex;gap:5px;flex:0 0 auto}
+.wb{width:32px;height:32px;border-radius:50%;border:1px solid var(--line);background:var(--bg2);color:var(--mut);font-weight:700;font-size:13px;display:inline-flex;align-items:center;justify-content:center}
+.wb.on{background:var(--ok,#3fb37f);border-color:transparent;color:#fff}
+.wb.na{border-style:dashed;opacity:.5}
+.whotabs ~ .bar{margin-bottom:12px}
+.whotabs.three{grid-template-columns:repeat(3,1fr)}
+.mini.txt{width:auto;padding:4px 12px;font-size:12px}
+.packrow.edit{border-top:1px solid var(--line)}
+.whotabs.two{grid-template-columns:1fr 1fr;margin-bottom:12px}

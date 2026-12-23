@@ -7,7 +7,7 @@ const TZ = 'America/Sao_Paulo';            // AR, UY, BR = UTC−3
 // Disk: čítanie a nahrávanie potvrdení v priečinku cesty (appka pracuje iba s priečinkom, v ktorom je tabuľka)
 const SCOPE = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive';
 const SCOPE_VER = 2;
-const APP_VER = '1.19 · 23. 12. 2026';
+const APP_VER = '1.22 · 23. 12. 2026';
 const API = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('cesta.' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
@@ -146,7 +146,8 @@ async function sync() {
     S.data = parse(res.valueRanges);
     S.data.Kurzy = await kurzySheet();
     S.data.Dokumenty = await dokumentySheet();
-    S.data.Balenie = await sheetList('Balenie', PACK_KEYS, ['Vec', 'Kategória', 'Zbalené (áno/nie)', 'Kto'], PACK_SEED);
+    S.data.Balenie = await sheetList('Balenie', PACK_KEYS, PACK_HDR, PACK_SEED);
+    if (!LS.get('packHdr3', false)) { try { await api('/values/' + encodeURIComponent('Balenie!A1:G1') + '?valueInputOption=RAW', { method: 'PUT', body: JSON.stringify({ values: [PACK_HDR] }) }); LS.set('packHdr3', true); } catch (e) {} }
     S.data.Bingo = await sheetList('Bingo', ['id', 'datum'], ['Úloha', 'Splnené']);
     await listDocs();
     S.syncedAt = Date.now();
@@ -180,7 +181,7 @@ function queue(op) { if (S.demo) return;   // ukážka: zmeny sa nikam neposiela
   S.queue.push(op); LS.set('queue', S.queue); LS.set('data', S.data); status(); if (navigator.onLine) sync(); }
 
 async function loadDemo() {
-  try { const r = await fetch('demo.json'); const j = await r.json(); S.docs = j.Docs || []; j.Balenie = (S.data && S.data.Balenie) || PACK_SEED.map((x, i) => ({ vec: x[0], kat: x[1], zbalene: i < 6 ? 'áno' : 'nie', kto: '', _row: i + 2 })); j.Bingo = (S.data && S.data.Bingo) || [{ id: 'b1', datum: '2026-12-28' }, { id: 'b6', datum: '2026-12-25' }, { id: 'b11', datum: '2026-12-26' }, { id: 'b13', datum: '2027-01-10' }]; S.data = Object.assign(j, { Dokumenty: (S.data && S.data.Dokumenty) || j.Dokumenty || [] }); S.syncedAt = Date.now(); } catch (e) { S.err = 'demo.json chýba'; }
+  try { const r = await fetch('demo.json'); const j = await r.json(); S.docs = j.Docs || []; j.Balenie = (S.data && S.data.Balenie) || PACK_SEED.map((x, i) => ({ vec: x[0], kat: x[1], kto: i < 12 ? 'Karin' : '', zbalene: i < 4 ? 'áno' : 'nie', _row: i + 2 })); j.Bingo = (S.data && S.data.Bingo) || [{ id: 'b1', datum: '2026-12-28' }, { id: 'b6', datum: '2026-12-25' }, { id: 'b11', datum: '2026-12-26' }, { id: 'b13', datum: '2027-01-10' }]; S.data = Object.assign(j, { Dokumenty: (S.data && S.data.Dokumenty) || j.Dokumenty || [] }); S.syncedAt = Date.now(); } catch (e) { S.err = 'demo.json chýba'; }
   status(); render();
 }
 
@@ -587,7 +588,12 @@ async function sheetList(name, keys, header, seed) {
     } catch (e2) { return []; }
   }
 }
-const PACK_KEYS = ['vec', 'kat', 'zbalene', 'kto'];
+const PEOPLE = [['stefan', 'Štefan', '👨'], ['terez', 'Terez', '👩'], ['karin', 'Karin', '👧']];
+const PACK_KEYS = ['vec', 'kat', 'zbalene', 'kto', 'stefan', 'terez', 'karin'];
+const PACK_HDR = ['Vec', 'Kategória', 'Zbalené (áno/nie)', 'Majiteľ (prázdne = spoločný zoznam)', '', '', ''];
+const PCOL = { stefan: 'E', terez: 'F', karin: 'G' };
+const forWho = (x, p) => { const k = norm(x.kto || ''); if (!k || /vsetci|spolu/.test(k)) return true; const hit = PEOPLE.filter(q => k.includes(q[0].slice(0, 4))); return !hit.length || hit.some(q => q[0] === p); };
+const packed = (x, p) => norm(x[p] || '') === 'ano';
 const PACK_SEED = [
   ['Doklady', 'Doklady a peniaze'], ['Pasy', 'Doklady a peniaze'], ['Peniaze', 'Doklady a peniaze'], ['Drobné na prepitné', 'Doklady a peniaze'],
   ['Šľapky', 'Pláž a voda'], ['Plavky', 'Pláž a voda'], ['Plavecké okuliare', 'Pláž a voda'], ['Plutvy, šnorchel', 'Pláž a voda'], ['Topánky do vody', 'Pláž a voda'], ['Na pláž – hračky, stan, šport, deka', 'Pláž a voda'],
@@ -597,31 +603,75 @@ const PACK_SEED = [
   ['Na spanie', 'Spánok a cesta'], ['Štuple do uší', 'Spánok a cesta'], ['Vankúš', 'Spánok a cesta'], ['Nafukovací vankúš na cestu', 'Spánok a cesta'],
   ['Kniha', 'Zábava'], ['Krížovky', 'Zábava'], ['Karty – sedma, žolík', 'Zábava'], ['Kolobežka', 'Zábava'], ['Ďalekohľad', 'Zábava'],
   ['Kávovar, šálky, lyžičky', 'Kuchynka'], ['Príbor', 'Kuchynka'], ['Švajčiarsky nožík', 'Kuchynka']
-].map(([v, k]) => [v, k, 'nie', '']);
+].map(([v, k]) => [v, k, '', '', '', '', '']);
 const PACK_TIPS = [
   ['Adaptér do zásuvky typ I (Argentína, Uruguaj)', 'Elektronika'], ['Adaptér do zásuvky typ N (Brazília)', 'Elektronika'],
   ['Repelent proti komárom', 'Hygiena a zdravie'], ['Tabletky proti nevoľnosti (loď)', 'Hygiena a zdravie'], ['Krém po opaľovaní', 'Hygiena a zdravie'],
   ['Kópie pasov (papier aj v mobile)', 'Doklady a peniaze'], ['Kreditná karta na zálohu za auto', 'Doklady a peniaze'], ['Medzinárodný vodičský preukaz', 'Doklady a peniaze'], ['Doklad o cestovnom poistení', 'Doklady a peniaze'],
   ['Niečo biele na Biely večer na lodi', 'Oblečenie a doplnky'], ['Tričko do vody s UV ochranou', 'Pláž a voda'], ['Fľaša na vodu', 'Spánok a cesta'], ['Vodotesný obal na mobil', 'Pláž a voda']
 ];
-function vBalenie() {
-  const L = D().Balenie || []; const done = L.filter(x => norm(x.zbalene) === 'ano').length;
+const ownerOf = x => { const k = norm(x.kto || ''); const q = PEOPLE.find(q => k.includes(q[0].slice(0, 4))); return q ? q[0] : ''; };
+const pname = id => (PEOPLE.find(q => q[0] === id) || [])[1] || '';
+function packNew(vec, kat, me) {
+  (S.data.Balenie = S.data.Balenie || []).push({ vec, kat, zbalene: 'nie', kto: pname(me), stefan: '', terez: '', karin: '', _row: S.demo ? 9000 + S.data.Balenie.length : null });
+  return [vec, kat, 'nie', pname(me), '', '', ''];
+}
+function togglePack(r, val) {
+  const it = (S.data.Balenie || []).find(x => x._row === r); if (!it) return;
+  it.zbalene = val ? 'áno' : 'nie';
+  queue({ m: 'update', range: `Balenie!C${r}`, values: [[it.zbalene]] }); render();
+}
+const packTarget = () => LS.get('packView', 'spol') === 'spol' ? '' : LS.get('packMe', '');
+const packSeg = () => { const v = LS.get('packView', 'spol'); return `<div class="whotabs two">${[['spol', '👪 Spoločný zoznam'], ['moj', '🙋 Môj zoznam']].map(([id, n]) => `<button class="${v === id ? 'on' : ''}" data-packview="${id}">${n}</button>`).join('')}</div>`; };
+function vBalenie() { return LS.get('packView', 'spol') === 'spol' ? vBalenieSpol() : vBalenieMoj(); }
+function vBalenieSpol() {   // pôvodný spoločný zoznam
+  const L = (D().Balenie || []).filter(x => !ownerOf(x)); const done = L.filter(x => norm(x.zbalene) === 'ano').length;
   const cats = [...new Set(L.map(x => x.kat || 'Ostatné'))];
   const have = new Set(L.map(x => norm(x.vec)));
   const tips = PACK_TIPS.filter(t => !have.has(norm(t[0])));
-  return `<h2>Zoznam vecí</h2>
+  return `<h2>Zoznam vecí</h2>${packSeg()}
     <div class="card"><div class="row"><b>Zbalené ${done} / ${L.length}</b><span class="muted">${L.length ? Math.round(done / L.length * 100) : 0} %</span></div>
       <div class="bar"><i style="width:${L.length ? done / L.length * 100 : 0}%"></i></div></div>
     <div class="card" style="margin-top:12px"><h3>➕ Pridať vec</h3><div class="form">
       <input id="pVec" class="full" placeholder="Čo pribaliť">
-      <select id="pKat">${[...new Set(cats.concat(['Doklady a peniaze', 'Pláž a voda', 'Oblečenie a doplnky', 'Elektronika', 'Hygiena a zdravie', 'Spánok a cesta', 'Zábava', 'Kuchynka', 'Ostatné']))].map(c => `<option>${esc(c)}</option>`).join('')}</select>
-      <input id="pKto" placeholder="Kto balí (nepovinné)">
+      <select id="pKat" class="full">${[...new Set(cats.concat(['Doklady a peniaze', 'Pláž a voda', 'Oblečenie a doplnky', 'Elektronika', 'Hygiena a zdravie', 'Spánok a cesta', 'Zábava', 'Kuchynka', 'Ostatné']))].map(c => `<option>${esc(c)}</option>`).join('')}</select>
       <button class="btn pri full" id="pAdd">Pridať</button></div></div>
     ${cats.map(c => `<div class="card" style="margin-top:12px"><h3>${esc(c)}</h3>${L.filter(x => (x.kat || 'Ostatné') === c).map(x => `
-      <div class="packrow"><label class="check"><input type="checkbox" data-pack="${x._row || ''}" ${norm(x.zbalene) === 'ano' ? 'checked' : ''} ${x._row ? '' : 'disabled'}>
-        <span class="${norm(x.zbalene) === 'ano' ? 'done' : ''}">${nb(x.vec)}${x.kto ? ` <span class="tag">${esc(x.kto)}</span>` : ''}</span></label>
+      <div class="packrow"><label class="check"><input type="checkbox" data-packp="${x._row || ''}" ${norm(x.zbalene) === 'ano' ? 'checked' : ''} ${x._row ? '' : 'disabled'}>
+        <span class="${norm(x.zbalene) === 'ano' ? 'done' : ''}">${nb(x.vec)}</span></label>
         <button class="mini" data-unpack="${x._row || ''}" title="Vymazať" ${x._row ? '' : 'disabled'}>✕</button></div>`).join('')}</div>`).join('')}
     ${tips.length ? `<div class="card" style="margin-top:12px"><h3>💡 Návrhy na doplnenie</h3><p class="muted">Ťuknutím pridáte do zoznamu.</p><div class="doclinks">${tips.map(t => `<button class="chip small" data-addtip="${esc(t[0])}" data-kat="${esc(t[1])}">＋ ${esc(t[0])}</button>`).join('')}</div></div>` : ''}`;
+}
+function vBalenieMoj() {
+  const me = LS.get('packMe', '');
+  if (!PEOPLE.some(q => q[0] === me)) return `<h2>Zoznam vecí</h2>${packSeg()}<div class="card"><h3>Kto ste?</h3>
+    <p class="muted j">Každý má vlastný zoznam, ktorý si sám dopĺňa, upravuje, maže a odklikáva. V appke ho vidí len on. Výber si telefón zapamätá.</p>
+    <div class="whotabs three">${PEOPLE.map(([id, n, ic]) => `<button data-packme="${id}">${ic} ${n}</button>`).join('')}</div></div>`;
+  const All = D().Balenie || [], L = All.filter(x => ownerOf(x) === me), [, myName, myIc] = PEOPLE.find(q => q[0] === me);
+  const done = L.filter(x => norm(x.zbalene) === 'ano').length;
+  const head = `<h2>Zoznam vecí</h2>${packSeg()}<div class="card"><div class="row"><b>${myIc} ${myName}</b><button class="mini txt" data-packme="">Zmeniť</button></div>`;
+  if (!L.length && !S.packFresh) {
+    const tpl = All.filter(x => !ownerOf(x)).length || PACK_SEED.length;
+    return head + `<p class="muted j">Váš zoznam je zatiaľ prázdny. Môžete si skopírovať spoločný zoznam (${tpl} vecí) a upraviť si ho, alebo začať od nuly. Spoločný zoznam ostane bez zmeny.</p>
+      <div class="btns"><button class="btn pri" id="pTpl">📋 Začať so základom</button><button class="btn" id="pEmpty">✏️ Začať od nuly</button></div></div>`;
+  }
+  const cats = [...new Set(L.map(x => x.kat || 'Ostatné'))], allCats = [...new Set(cats.concat(['Doklady a peniaze', 'Pláž a voda', 'Oblečenie a doplnky', 'Elektronika', 'Hygiena a zdravie', 'Spánok a cesta', 'Zábava', 'Kuchynka', 'Ostatné']))];
+  const have = new Set(L.map(x => norm(x.vec))), tips = PACK_TIPS.filter(t => !have.has(norm(t[0])));
+  const catSel = (id, v) => `<select id="${id}">${allCats.map(c => `<option ${c === v ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
+  const row = x => S.packEdit === x._row && x._row ? `<div class="packrow edit"><div class="form" style="flex:1">
+      <input id="peVec" class="full" value="${esc(x.vec)}">${catSel('peKat', x.kat || 'Ostatné')}
+      <div class="btns" style="margin:0"><button class="btn pri" data-pesave="${x._row}">Uložiť</button><button class="btn" data-pecancel="1">Zrušiť</button></div></div></div>`
+    : `<div class="packrow"><label class="check"><input type="checkbox" data-packp="${x._row || ''}" ${norm(x.zbalene) === 'ano' ? 'checked' : ''} ${x._row ? '' : 'disabled'}>
+        <span class="${norm(x.zbalene) === 'ano' ? 'done' : ''}">${nb(x.vec)}</span></label>
+        <button class="mini" data-pedit="${x._row || ''}" title="Upraviť" ${x._row ? '' : 'disabled'}>✏️</button>
+        <button class="mini" data-unpack="${x._row || ''}" title="Vymazať" ${x._row ? '' : 'disabled'}>✕</button></div>`;
+  return head + `<div class="row" style="margin-top:6px"><span>Zbalené ${done} / ${L.length}</span><span class="muted">${L.length ? Math.round(done / L.length * 100) : 0} %</span></div>
+      <div class="bar"><i style="width:${L.length ? done / L.length * 100 : 0}%"></i></div></div>
+    <div class="card" style="margin-top:12px"><h3>➕ Pridať vec</h3><div class="form">
+      <input id="pVec" class="full" placeholder="Čo pribaliť">${catSel('pKat', 'Ostatné').replace('<select', '<select class="full"')}
+      <button class="btn pri full" id="pAdd">Pridať</button></div></div>
+    ${cats.map(c => `<div class="card" style="margin-top:12px"><h3>${esc(c)}</h3>${L.filter(x => (x.kat || 'Ostatné') === c).map(row).join('')}</div>`).join('')}
+    ${tips.length ? `<div class="card" style="margin-top:12px"><h3>💡 Návrhy na doplnenie</h3><p class="muted">Ťuknutím pridáte do svojho zoznamu.</p><div class="doclinks">${tips.map(t => `<button class="chip small" data-addtip="${esc(t[0])}" data-kat="${esc(t[1])}">＋ ${esc(t[0])}</button>`).join('')}</div></div>` : ''}`;
 }
 
 /* ================= Bingo pre cestovateľku ================= */
@@ -1214,9 +1264,15 @@ document.addEventListener('click', e => {
   const ul = e.target.closest('[data-unlink]');
   if (ul && ul.dataset.unlink) { const r = Number(ul.dataset.unlink); S.data.Dokumenty = D().Dokumenty.filter(x => x._row !== r); queue({ m: 'clear', range: `Dokumenty!A${r}:E${r}` }); render(); return; }
   if (e.target.id === 'docAuto') return autoLink();
-  if (e.target.id === 'pAdd') { const v = $('#pVec').value.trim(); if (!v) return toast('Napíšte, čo pribaliť'); const row = [v, $('#pKat').value, 'nie', $('#pKto').value.trim()]; (S.data.Balenie = S.data.Balenie || []).push({ vec: row[0], kat: row[1], zbalene: 'nie', kto: row[3], _row: S.demo ? 9000 + S.data.Balenie.length : null }); queue({ m: 'append', sheet: 'Balenie', values: [row] }); render(); toast('Pridané'); return; }
-  const at = e.target.closest('[data-addtip]'); if (at) { const row = [at.dataset.addtip, at.dataset.kat, 'nie', '']; (S.data.Balenie = S.data.Balenie || []).push({ vec: row[0], kat: row[1], zbalene: 'nie', kto: '', _row: S.demo ? 9000 + S.data.Balenie.length : null }); queue({ m: 'append', sheet: 'Balenie', values: [row] }); render(); return; }
-  const up = e.target.closest('[data-unpack]'); if (up && up.dataset.unpack) { const r = Number(up.dataset.unpack); const it = S.data.Balenie.find(x => x._row === r); if (!it || !confirm(`Vymazať „${it.vec}“ zo zoznamu?`)) return; S.data.Balenie = S.data.Balenie.filter(x => x._row !== r); queue({ m: 'clear', range: `Balenie!A${r}:D${r}` }); render(); return; }
+  if (e.target.id === 'pAdd') { const v = $('#pVec').value.trim(); if (!v) return toast('Napíšte, čo pribaliť'); queue({ m: 'append', sheet: 'Balenie', values: [packNew(v, $('#pKat').value, packTarget())] }); render(); toast('Pridané'); return; }
+  const at = e.target.closest('[data-addtip]'); if (at) { queue({ m: 'append', sheet: 'Balenie', values: [packNew(at.dataset.addtip, at.dataset.kat, packTarget())] }); render(); return; }
+  if (e.target.id === 'pTpl' || e.target.id === 'pEmpty') { const me = LS.get('packMe', ''); if (e.target.id === 'pTpl') { const T = (D().Balenie || []).filter(x => !ownerOf(x)); const src = T.length ? T.map(x => [x.vec, x.kat]) : PACK_SEED.map(x => [x[0], x[1]]); queue({ m: 'append', sheet: 'Balenie', values: src.map(([v, k]) => packNew(v, k, me)) }); toast('Zoznam pripravený – po synchronizácii sa dá odklikávať'); } else S.packFresh = true; render(); return; }
+  const pe = e.target.closest('[data-pedit]'); if (pe && pe.dataset.pedit) { S.packEdit = Number(pe.dataset.pedit); render(); return; }
+  if (e.target.closest('[data-pecancel]')) { S.packEdit = null; render(); return; }
+  const ps = e.target.closest('[data-pesave]'); if (ps) { const r = Number(ps.dataset.pesave), it = S.data.Balenie.find(x => x._row === r), v = $('#peVec').value.trim(); if (!it || !v) return toast('Napíšte názov'); it.vec = v; it.kat = $('#peKat').value; S.packEdit = null; queue({ m: 'update', range: `Balenie!A${r}:B${r}`, values: [[it.vec, it.kat]] }); render(); toast('Uložené'); return; }
+  const pv = e.target.closest('[data-packview]'); if (pv) { LS.set('packView', pv.dataset.packview); S.packEdit = null; render(); return; }
+  const pm = e.target.closest('[data-packme]'); if (pm) { if (!pm.dataset.packme && !confirm('Prepnúť na iného človeka?')) return; LS.set('packMe', pm.dataset.packme); S.packEdit = null; render(); scrollTo(0, 0); return; }
+  const up = e.target.closest('[data-unpack]'); if (up && up.dataset.unpack) { const r = Number(up.dataset.unpack); const it = S.data.Balenie.find(x => x._row === r); if (!it || !confirm(`Vymazať „${it.vec}“ zo zoznamu?`)) return; S.data.Balenie = S.data.Balenie.filter(x => x._row !== r); queue({ m: 'clear', range: `Balenie!A${r}:G${r}` }); render(); return; }
   const bg = e.target.closest('[data-bingo]'); if (bg && bg.dataset.bingo !== 'FREE') { const id = bg.dataset.bingo; const ex = (D().Bingo || []).find(x => x.id === id);
     if (ex) { if (!confirm('Zrušiť splnenú úlohu?')) return; S.data.Bingo = D().Bingo.filter(x => x !== ex); if (ex._row) queue({ m: 'clear', range: `Bingo!A${ex._row}:B${ex._row}` }); }
     else { (S.data.Bingo = S.data.Bingo || []).push({ id, datum: todayISO(), _row: null }); queue({ m: 'append', sheet: 'Bingo', values: [[id, todayISO()]] }); toast('🎉 Splnené! +10 bodov'); }
@@ -1280,6 +1336,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'docUp' && t.files.length) { uploadDocs([...t.files]); return; }
+  if (t.dataset.packp && t.type === 'checkbox') { togglePack(Number(t.dataset.packp), t.checked); return; }
   if (t.dataset.pack) { const r = Number(t.dataset.pack), v = t.checked ? 'áno' : 'nie'; const it = S.data.Balenie.find(x => x._row === r); if (it) it.zbalene = v; queue({ m: 'update', range: `Balenie!C${r}`, values: [[v]] }); render(); return; }
   if (t.dataset.link && t.value) { const [d, ...p] = t.value.split('|'); linkDoc(t.dataset.link, d, p.join('|')); render(); toast('Priradené k ' + fmtD(d)); return; }
   if (t.dataset.planTip && t.value) {
