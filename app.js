@@ -7,7 +7,7 @@ const TZ = 'America/Sao_Paulo';            // AR, UY, BR = UTC−3
 // Disk: čítanie a nahrávanie potvrdení v priečinku cesty (appka pracuje iba s priečinkom, v ktorom je tabuľka)
 const SCOPE = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive';
 const SCOPE_VER = 2;
-const APP_VER = '1.18 · 5. 12. 2026';
+const APP_VER = '1.19 · 23. 12. 2026';
 const API = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('cesta.' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
@@ -376,7 +376,14 @@ async function openDoc(id) {
 }
 function docPicker(r) {   // tlačidlo 📎 v itinerári
   const ds = itemDocs(r); if (!ds.length) return '';
-  return `<div class="doclinks">${ds.map(d => `<button class="dl" data-open="${esc(d.id)}">📎 ${esc(d.name.replace(/\.[a-z0-9]+$/i, '').slice(0, 28))}</button>`).join('')}</div>`;
+  return `<div class="doclinks">${ds.map(d => `<span class="dlw"><button class="dl" data-open="${esc(d.id)}">📎 ${esc(d.name.replace(/\.[a-z0-9]+$/i, '').slice(0, 28))}</button><button class="dlx" data-unitem="${esc(d.id)}" data-d="${esc(r.datum)}" data-p="${esc(r.popis || '')}" title="Odobrať z tohto bodu" aria-label="Odobrať z tohto bodu">✕</button></span>`).join('')}</div>`;
+}
+function unlinkItem(id, datum, popis) {   // odoberie priradenie len k tomuto bodu; súbor na disku ostáva
+  const k = norm(popis), hit = x => x.fileId === id && x.datum === datum && norm(x.polozka) === k;
+  (D().Dokumenty || []).filter(hit).forEach(l => l._row && queue({ m: 'clear', range: `Dokumenty!A${l._row}:E${l._row}` }));
+  S.data.Dokumenty = (D().Dokumenty || []).filter(x => !hit(x));
+  S.queue = (S.queue || []).filter(o => !(o.m === 'append' && o.sheet === 'Dokumenty' && o.values && o.values[0] && o.values[0][0] === id && o.values[0][2] === datum && norm(o.values[0][3]) === k));
+  LS.set('queue', S.queue); LS.set('data', S.data);
 }
 function vDoklady() {
   const items = allItems();
@@ -1202,6 +1209,8 @@ document.addEventListener('click', e => {
   const op = e.target.closest('[data-open]'); if (op) return openDoc(op.dataset.open);
   const tio = e.target.closest('.tipopen'); if (tio && !e.target.closest('.mini, a, button, select, input')) return openTip(Number(tio.dataset.tipi));
   const dd = e.target.closest('[data-kind="doc"]'); if (dd) return deleteDoc(dd.dataset.del);
+  const ui = e.target.closest('[data-unitem]');
+  if (ui) { const d = S.docs.find(x => x.id === ui.dataset.unitem); if (confirm(`Odobrať „${d ? d.name : 'potvrdenie'}“ z tohto bodu?\n\nSúbor ostane v Potvrdeniach aj na Google Disku.`)) { unlinkItem(ui.dataset.unitem, ui.dataset.d, ui.dataset.p); render(); toast('Odobraté z bodu'); } return; }
   const ul = e.target.closest('[data-unlink]');
   if (ul && ul.dataset.unlink) { const r = Number(ul.dataset.unlink); S.data.Dokumenty = D().Dokumenty.filter(x => x._row !== r); queue({ m: 'clear', range: `Dokumenty!A${r}:E${r}` }); render(); return; }
   if (e.target.id === 'docAuto') return autoLink();
